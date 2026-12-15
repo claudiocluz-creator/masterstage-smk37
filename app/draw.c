@@ -50,14 +50,37 @@ typedef struct {
 
 #define SW 240
 #define SH 240
-static uint8_t W[SW * SH * 3] PLAT_POOL;     /* the frame being drawn, RGB888 */
-static uint8_t BGI[SW * SH] PLAT_POOL;       /* the page's static background: palette indices */
-static uint8_t MASK[SW * SH] PLAT_POOL;      /* coverage 0..255 */
-static uint16_t BAND[SW * 16] PLAT_POOL;     /* RGB565 rows on their way to the panel */
-static const uint8_t *bgp;                   /* the background's palette */
-static uint8_t Q5[16][256], Q6[16][256];      /* the dither: floor(v m / 255 + bayer / 16) */
-static int dirty0 = SH, dirty1 = 0;          /* the rows to send */
+#define BAND_H 16
+#define MASK_PAD 12
+#define MASK_H (BAND_H + 2 * MASK_PAD)
+/* Banded RGB565 renderer (Master Stage Phase 2): replaces the 289 KiB full-screen RGB888/BGI/MASK buffers
+ * with a 16-row work strip (~32 KiB total in .pool), freeing ~256 KiB of .pool RAM for sd_sample_arena. */
+static uint8_t W_BAND[SW * BAND_H * 3] PLAT_POOL;  /* current 16-row strip, RGB888 (11.25 KiB) */
+static uint8_t BGI_BLK[4096] PLAT_POOL;            /* 1 cached 4 KiB LZ4 background block */
+static uint8_t MASK_BAND[SW * MASK_H] PLAT_POOL;   /* band-clipped coverage mask +/-12 px (9.375 KiB) */
+static uint16_t BAND[SW * BAND_H] PLAT_POOL;       /* RGB565 DMA output band (7.5 KiB) */
+static const erk_art *cur_art;
+static int bgi_blk_id = -1;
+static int band_y0, band_y1;                       /* active screen rows [band_y0, band_y1) */
+static int mask_y0, mask_y1;                       /* active mask rows [mask_y0, mask_y1) */
+static uint8_t Q5[16][256], Q6[16][256];           /* the dither: floor(v m / 255 + bayer / 16) */
 static const uint8_t BAYER4[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
+
+static inline uint8_t mask_at(int x, int y)
+{
+    if ((unsigned)x >= SW || y < mask_y0 || y >= mask_y1)
+        return 0;
+    return MASK_BAND[(y - mask_y0) * SW + x];
+}
+
+static inline void mask_set_max(int x, int y, uint32_t v)
+{
+    if ((unsigned)x < SW && y >= mask_y0 && y < mask_y1) {
+        uint8_t *m = MASK_BAND + (y - mask_y0) * SW + x;
+        if (v > *m)
+            *m = (uint8_t)v;
+    }
+}
 
 static void draw_init(void)
 {
@@ -109,61 +132,81 @@ static uint32_t lz4_dec(const uint8_t *s, uint8_t *d, uint32_t dmax)
 
 static void art_load(const erk_art *a)
 {
-    uint32_t i;
-    for (i = 0; i < a->nblk; i++)
-        lz4_dec(a->lz + a->off[i], BGI + i * 4096u, (i + 1u) * 4096u <= SW * SH ? 4096u : SW * SH - i * 4096u);
-    bgp = a->pal;
+    cur_art = a;
+    bgi_blk_id = -1;
 }
 
-static void dirty(int y0, int y1)
+static uint8_t bgi_sample(uint32_t idx)
 {
-    if (y0 < 0)
-        y0 = 0;
-    if (y1 > SH)
-        y1 = SH;
-    if (y0 < dirty0)
-        dirty0 = y0;
-    if (y1 > dirty1)
-        dirty1 = y1;
+    int blk = (int)(idx >> 12);
+    if (blk != bgi_blk_id) {
+        uint32_t rem = (uint32_t)(SW * SH) - (uint32_t)blk * 4096u;
+        lz4_dec(cur_art->lz + cur_art->off[blk], BGI_BLK, rem > 4096u ? 4096u : rem);
+        bgi_blk_id = blk;
+    }
+    return BGI_BLK[idx & 4095u];
 }
 
-/* rows [y0, y1) back to the background (and marked to send) */
+/* rows [y0, y1) intersected with the active band back to the background */
 static void restore(int y0, int y1)
 {
-    int i;
-    dirty(y0, y1);
+    int y, x;
+    if (!cur_art)
+        return;
+    if (y0 < band_y0)
+        y0 = band_y0;
+    if (y1 > band_y1)
+        y1 = band_y1;
+    for (y = y0; y < y1; y++) {
+        uint8_t *dst = W_BAND + 3 * (y - band_y0) * SW;
+        uint32_t base = (uint32_t)y * SW;
+        for (x = 0; x < SW; x++, dst += 3) {
+            const uint8_t *c = cur_art->pal + 3u * bgi_sample(base + (uint32_t)x);
+            dst[0] = c[0];
+            dst[1] = c[1];
+            dst[2] = c[2];
+        }
+    }
+}
+
+/* dither the active band [band_y0, band_y1) to RGB565 and DMA it to the panel */
+static void flush_band(void)
+{
+    int h = band_y1 - band_y0, r, x;
+    if (h <= 0)
+        return;
+    lcd_sync();                                   /* the last band may still be on its way */
+    for (r = 0; r < h; r++) {
+        const uint8_t *p = W_BAND + 3 * SW * r, *b4 = BAYER4[(band_y0 + r) & 3];
+        uint16_t *o = BAND + SW * r;
+        for (x = 0; x < SW; x++, p += 3) {
+            uint32_t b = b4[x & 3];
+            uint32_t c = (uint32_t)Q5[b][p[0]] << 11 | (uint32_t)Q6[b][p[1]] << 5 | Q5[b][p[2]];
+            o[x] = (uint16_t)(c >> 8 | (c & 0xFFu) << 8);   /* the panel takes it big-endian */
+        }
+    }
+    lcd_blit(0, (uint32_t)band_y0, SW, (uint32_t)h, BAND);
+}
+
+/* render screen rows [y0, y1) in BAND_H-row strips via callback fn */
+static void draw_bands(int y0, int y1, void (*fn)(void))
+{
+    int y;
     if (y0 < 0)
         y0 = 0;
     if (y1 > SH)
         y1 = SH;
-    for (i = y0 * SW; i < y1 * SW; i++) {
-        const uint8_t *c = bgp + 3u * BGI[i];
-        W[3 * i] = c[0];
-        W[3 * i + 1] = c[1];
-        W[3 * i + 2] = c[2];
+    for (y = y0; y < y1; y += BAND_H) {
+        int h = y1 - y < BAND_H ? y1 - y : BAND_H;
+        band_y0 = y;
+        band_y1 = y + h;
+        mask_y0 = band_y0 - MASK_PAD < 0 ? 0 : band_y0 - MASK_PAD;
+        mask_y1 = band_y1 + MASK_PAD > SH ? SH : band_y1 + MASK_PAD;
+        fn();
+        flush_band();
     }
-}
-
-/* the marked rows, dithered to RGB565, to the panel */
-static void flush(void)
-{
-    int y0 = dirty0, y1 = dirty1, y;
-    dirty0 = SH;
-    dirty1 = 0;
-    for (y = y0; y < y1; y += 16) {
-        int h = y1 - y < 16 ? y1 - y : 16, r, x;
-        lcd_sync();                                   /* the last band may still be on its way */
-        for (r = 0; r < h; r++) {
-            const uint8_t *p = W + 3 * SW * (y + r), *b4 = BAYER4[(y + r) & 3];
-            uint16_t *o = BAND + SW * r;
-            for (x = 0; x < SW; x++, p += 3) {
-                uint32_t b = b4[x & 3];
-                uint32_t c = (uint32_t)Q5[b][p[0]] << 11 | (uint32_t)Q6[b][p[1]] << 5 | Q5[b][p[2]];
-                o[x] = (uint16_t)(c >> 8 | (c & 0xFFu) << 8);   /* the panel takes it big-endian */
-            }
-        }
-        lcd_blit(0, (uint32_t)y, SW, (uint32_t)h, BAND);
-    }
+    band_y0 = band_y1 = 0;
+    mask_y0 = mask_y1 = 0;
 }
 
 /* ---------------------------------------------------------------- small maths for the screens (no libm) */
@@ -239,11 +282,11 @@ static float fcos_(float x) { return fsin_(x + PI_F / 2); }
 static inline void blend(int x, int y, rgb_t c, int a)          /* a 0..256 */
 {
     uint8_t *p;
-    if ((unsigned)x >= SW || (unsigned)y >= SH || a <= 0)
+    if ((unsigned)x >= SW || y < band_y0 || y >= band_y1 || a <= 0)
         return;
     if (a > 256)
         a = 256;
-    p = W + 3 * (y * SW + x);
+    p = W_BAND + 3 * ((y - band_y0) * SW + x);
     p[0] = (uint8_t)(p[0] + (((int)c.r - p[0]) * a >> 8));
     p[1] = (uint8_t)(p[1] + (((int)c.g - p[1]) * a >> 8));
     p[2] = (uint8_t)(p[2] + (((int)c.b - p[2]) * a >> 8));
@@ -253,9 +296,9 @@ static inline void addc(int x, int y, rgb_t c, int k)           /* k 0..256 (and
 {
     uint8_t *p;
     int v;
-    if ((unsigned)x >= SW || (unsigned)y >= SH || k <= 0)
+    if ((unsigned)x >= SW || y < band_y0 || y >= band_y1 || k <= 0)
         return;
-    p = W + 3 * (y * SW + x);
+    p = W_BAND + 3 * ((y - band_y0) * SW + x);
     v = p[0] + (c.r * k >> 8);
     p[0] = (uint8_t)(v > 255 ? 255 : v);
     v = p[1] + (c.g * k >> 8);
@@ -346,15 +389,15 @@ static void mask_clear(int x0, int y0, int x1, int y1)
 {
     int y;
     x0 = x0 < 0 ? 0 : x0;
-    y0 = y0 < 0 ? 0 : y0;
+    y0 = y0 < mask_y0 ? mask_y0 : y0;
     x1 = x1 > SW ? SW : x1;
-    y1 = y1 > SH ? SH : y1;
+    y1 = y1 > mask_y1 ? mask_y1 : y1;
     mbox.x0 = x0;
     mbox.y0 = y0;
     mbox.x1 = x1 > x0 ? x1 : x0;
     mbox.y1 = y1 > y0 ? y1 : y0;
     for (y = y0; y < y1; y++)
-        memset(MASK + y * SW + x0, 0, (uint32_t)(x1 > x0 ? x1 - x0 : 0));
+        memset(MASK_BAND + (y - mask_y0) * SW + x0, 0, (uint32_t)(x1 > x0 ? x1 - x0 : 0));
 }
 
 /* a polygon (points in pixels, the PIL convention: pixel centres at .5) into the mask, 4 x 4 samples a pixel,
@@ -413,7 +456,7 @@ static void mask_poly(const float *p, int n)
         }
         for (x = x0; x < x1; x++) {
             uint32_t v = (uint32_t)(cnt[x] > 16 ? 16 : cnt[x]) * 255u / 16u;
-            uint8_t *m = MASK + y * SW + x;
+            uint8_t *m = MASK_BAND + (y - mask_y0) * SW + x;
             if (v > *m)
                 *m = (uint8_t)v;
         }
@@ -450,9 +493,11 @@ static void mask_line(const float *p, int n, float width)
 static void mask_fill(rgb_t c, float alpha)
 {
     int x, y, a = AF(alpha);
-    for (y = mbox.y0; y < mbox.y1; y++)
+    int y0 = mbox.y0 < band_y0 ? band_y0 : mbox.y0;
+    int y1 = mbox.y1 > band_y1 ? band_y1 : mbox.y1;
+    for (y = y0; y < y1; y++)
         for (x = mbox.x0; x < mbox.x1; x++) {
-            int m = MASK[y * SW + x];
+            int m = MASK_BAND[(y - mask_y0) * SW + x];
             if (m)
                 blend(x, y, c, (m * a + 127) / 255);
         }
@@ -461,9 +506,11 @@ static void mask_fill(rgb_t c, float alpha)
 static void mask_addlight(rgb_t c, float k)
 {
     int x, y, kk = AF(k);
-    for (y = mbox.y0; y < mbox.y1; y++)
+    int y0 = mbox.y0 < band_y0 ? band_y0 : mbox.y0;
+    int y1 = mbox.y1 > band_y1 ? band_y1 : mbox.y1;
+    for (y = y0; y < y1; y++)
         for (x = mbox.x0; x < mbox.x1; x++) {
-            int m = MASK[y * SW + x];
+            int m = MASK_BAND[(y - mask_y0) * SW + x];
             if (m)
                 addc(x, y, c, (m * kk + 127) / 255);
         }
@@ -474,12 +521,14 @@ static void mask_glow(float radius, rgb_t c, float k)
 {
     int r = (int)(radius * 0.9f + 0.5f), pass, x, y;
     static uint16_t line[SW];
+    if (mbox.x1 <= mbox.x0 || mbox.y1 <= mbox.y0)
+        return;
     if (r < 1)
         r = 1;
     for (pass = 0; pass < 3; pass++) {
         for (y = mbox.y0; y < mbox.y1; y++) {         /* rows */
             int acc = 0, w = 2 * r + 1;
-            uint8_t *m = MASK + y * SW;
+            uint8_t *m = MASK_BAND + (y - mask_y0) * SW;
             for (x = mbox.x0; x < mbox.x1; x++)
                 line[x] = m[x];
             for (x = mbox.x0 - r; x < mbox.x1; x++) {
@@ -495,7 +544,7 @@ static void mask_glow(float radius, rgb_t c, float k)
         for (x = mbox.x0; x < mbox.x1; x++) {         /* columns */
             int acc = 0, w = 2 * r + 1;
             for (y = mbox.y0; y < mbox.y1; y++)
-                line[y] = MASK[y * SW + x];
+                line[y] = MASK_BAND[(y - mask_y0) * SW + x];
             for (y = mbox.y0 - r; y < mbox.y1; y++) {
                 int ya = y + r, yb = y - r - 1;
                 if (ya < mbox.y1)
@@ -503,7 +552,7 @@ static void mask_glow(float radius, rgb_t c, float k)
                 if (yb >= mbox.y0)
                     acc -= line[yb];
                 if (y >= mbox.y0)
-                    MASK[y * SW + x] = (uint8_t)(acc / w);
+                    MASK_BAND[(y - mask_y0) * SW + x] = (uint8_t)(acc / w);
             }
         }
     }
@@ -604,9 +653,7 @@ static float text_at(float x, float y, const erk_font *f, const char *s, rgb_t c
                 if (!v)
                     continue;
                 if (mask) {
-                    int xx = gx + i, yy = gy + j;
-                    if ((unsigned)xx < SW && (unsigned)yy < SH && MASK[yy * SW + xx] < v * 17u)
-                        MASK[yy * SW + xx] = (uint8_t)(v * 17u);
+                    mask_set_max(gx + i, gy + j, v * 17u);
                 } else {
                     blend(gx + i, gy + j, c, (int)(v * (uint32_t)a / 15u));
                 }

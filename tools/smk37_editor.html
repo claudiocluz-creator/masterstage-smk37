@@ -1,0 +1,1081 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>SMK-37 Pro — Master Stage Web MIDI Editor</title>
+<style>
+  :root {
+    /* Paleta oficial da Master Stage Firmware (app/stage/stage_ui_modern.c) */
+    --bg: #080b12;        /* MS_BG: deep midnight graphite */
+    --panel: #0e1420;     /* MS_PANEL: topbar / card surface */
+    --card: #121928;      /* MS_CARD: elevated card */
+    --border: #222e44;    /* MS_LINE: crisp hairline */
+    --dim: #6c7c98;       /* MS_DIM: slate labels */
+    --text: #f0f6ff;      /* MS_TXT: crisp cool white */
+    --gold: #38bdf8;      /* MS_CYAN: electric sky blue (primary) */
+    --gold-hi: #38bdf8;   /* MS_CYAN */
+    --cyan: #38bdf8;      /* MS_CYAN */
+    --cyan-d: #103e5c;    /* MS_CYAN_D */
+    --mint: #2dd4bf;      /* MS_MINT */
+    --mint-d: #104842;    /* MS_MINT_D */
+    --orange: #fb923c;    /* MS_ORANGE (Organ / Drums) */
+    --purple: #a855f7;    /* MS_PURPLE (VA / Insert) */
+    --green: #22c55e;     /* MS_GREEN */
+    --red: #f43f5e;       /* MS_RED */
+  }
+  * { box-sizing: border-box; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+  body { margin: 0; background: var(--bg); color: var(--text); }
+  header {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 12px 20px; background: var(--panel); border-bottom: 1px solid var(--border);
+  }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .brand-title { display: flex; flex-direction: column; gap: 2px; }
+  header h1 { margin: 0; font-size: 17px; letter-spacing: 0.1em; color: var(--text); line-height: 1.1; }
+  .brand-sub { display: inline-flex; align-items: center; gap: 8px; font-size: 10px; letter-spacing: 0.12em; color: var(--dim); }
+  .brand-badge { padding: 2px 8px; border-radius: 999px; background: var(--card); border: 1px solid var(--cyan-d); color: var(--cyan); font-weight: 700; font-size: 10px; letter-spacing: 0.08em; }
+  .status-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13px; }
+  .pill { padding: 4px 10px; border-radius: 999px; background: var(--card); border: 1px solid var(--border); color: var(--dim); }
+  .pill.ok { border-color: var(--green); color: var(--green); }
+  .pill.warn { border-color: var(--gold); color: var(--gold-hi); }
+  button, select, input[type="text"] {
+    background: var(--card); color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 6px 11px; font-size: 13px; cursor: pointer;
+  }
+  button.primary { background: var(--cyan-d); color: var(--text); border-color: var(--cyan); font-weight: 600; }
+  button:hover { filter: brightness(1.12); }
+  .tabs { display: flex; gap: 6px; padding: 12px 20px 0; border-bottom: 1px solid var(--border); background: var(--panel); flex-wrap: wrap; }
+  .tab { padding: 9px 16px; border-radius: 8px 8px 0 0; border: 1px solid transparent; background: transparent; color: var(--dim); font-weight: 600; }
+  .tab.active { background: var(--bg); color: var(--gold-hi); border-color: var(--border); border-bottom-color: var(--bg); }
+  main { padding: 18px 20px; max-width: 1320px; margin: 0 auto; }
+  .pane { display: none; }
+  .pane.active { display: block; }
+  .grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+  .card h2 { margin: 0 0 12px; font-size: 14px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--gold); }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 7px 0; font-size: 13px; flex-wrap: wrap; }
+  .row label { color: var(--dim); min-width: 96px; font-size: 12px; }
+  .row input[type="range"] { flex: 1; min-width: 0; accent-color: var(--gold); }
+  .row select { min-width: 0; }
+  .val { width: 32px; text-align: right; font-variant-numeric: tabular-nums; color: var(--gold-hi); font-size: 12px; }
+  .osc-box { background: #0a0f1a; border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
+  /* Cores por motor alinhadas com ms_eng_color() e FCOL[4] do firmware */
+  .card { box-shadow: inset 0 2px 0 rgba(56,189,248,0.12); }
+  #cardOrgan { border-top: 2px solid var(--orange); }
+  #cardOrgan h2 { color: var(--orange); }
+  #cardOrgan input[type="range"] { accent-color: var(--orange); }
+  #cardOrgan .val { color: var(--orange); }
+  #cardFM { border-top: 2px solid var(--cyan); }
+  #cardFM h2 { color: var(--cyan); }
+  #cardFM input[type="range"] { accent-color: var(--cyan); }
+  #cardFM .val { color: var(--cyan); }
+  #cardVA { border-top: 2px solid var(--purple); }
+  #cardVA h2 { color: var(--purple); }
+  #cardVA input[type="range"] { accent-color: var(--purple); }
+  #cardVA .val, #cardVA .osc-title { color: var(--purple); }
+  /* FX 4-Channel Color Language (FCOL[4]: Cyan, Mint, Purple, Orange) */
+  #fxCard1 { border-top: 2px solid var(--cyan); }
+  #fxCard1 h2, #fxCard1 .val { color: var(--cyan); }
+  #fxCard1 input[type="range"] { accent-color: var(--cyan); }
+  #fxCard2 { border-top: 2px solid var(--mint); }
+  #fxCard2 h2, #fxCard2 .val { color: var(--mint); }
+  #fxCard2 input[type="range"] { accent-color: var(--mint); }
+  #fxCard3 { border-top: 2px solid var(--purple); }
+  #fxCard3 h2, #fxCard3 .val { color: var(--purple); }
+  #fxCard3 input[type="range"] { accent-color: var(--purple); }
+  #fxCard4 { border-top: 2px solid var(--orange); }
+  #fxCard4 h2, #fxCard4 .val { color: var(--orange); }
+  #fxCard4 input[type="range"] { accent-color: var(--orange); }
+  /* EQ 4 Bandas + Abas Setlist / User / DrumKit / Guia alinhadas ao OLED */
+  .eq-band-0 input[type="range"] { accent-color: var(--cyan); }   .eq-band-0 .val { color: var(--cyan); }
+  .eq-band-1 input[type="range"] { accent-color: var(--mint); }   .eq-band-1 .val { color: var(--mint); }
+  .eq-band-2 input[type="range"] { accent-color: var(--purple); } .eq-band-2 .val { color: var(--purple); }
+  .eq-band-3 input[type="range"] { accent-color: var(--orange); } .eq-band-3 .val { color: var(--orange); }
+  #pane-fmdrum .card { border-top: 2px solid var(--orange); }
+  #pane-fmdrum .card h2, #pane-fmdrum .val { color: var(--orange); }
+  #pane-fmdrum input[type="range"] { accent-color: var(--orange); }
+  #pane-dx7 .card { border-top: 2px solid var(--cyan); }
+  #pane-user .card { border-top: 2px solid var(--mint); }
+  #pane-setlist .card { border-top: 2px solid var(--purple); }
+  #pane-guide .card { border-top: 2px solid var(--cyan); }
+  .osc-title { font-size: 11px; font-weight: 700; letter-spacing: 0.06em; color: var(--gold-hi); text-transform: uppercase; margin-bottom: 4px; }
+  .drawbars { display: grid; grid-template-columns: repeat(9, 1fr); gap: 8px; text-align: center; }
+  .db-col { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+  .db-col input[type="range"] { writing-mode: vertical-lr; height: 130px; width: 24px; accent-color: var(--gold); }
+  .eq-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  .pad-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 8px; }
+  .pad-btn {
+    padding: 12px 6px; border-radius: 8px; border: 2px solid var(--border); text-align: center;
+    background: var(--card); color: var(--text); font-size: 12px; font-weight: 600;
+  }
+  .pad-btn.selected { border-color: #fff; box-shadow: 0 0 12px rgba(96,165,250,0.45); }
+  .dropzone {
+    border: 2px dashed var(--cyan); border-radius: 10px; padding: 24px; text-align: center;
+    color: var(--cyan); background: rgba(56,189,248,0.06); cursor: pointer; margin-bottom: 14px;
+  }
+  .syx-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(175px, 1fr)); gap: 8px; }
+  .syx-item { background: var(--card); border: 1px solid var(--border); border-radius: 6px; padding: 8px; display: flex; justify-content: space-between; align-items: center; font-size: 12px; }
+  #log { font-family: ui-monospace, Consolas, monospace; font-size: 12px; color: var(--dim); background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 10px; height: 95px; overflow-y: auto; margin-top: 16px; }
+  @media (max-width: 780px) { .pad-grid { grid-template-columns: repeat(4, 1fr); } .eq-grid { grid-template-columns: repeat(2, 1fr); } }
+  .guide-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+  .guide-full { grid-column: 1 / -1; }
+  @media (max-width: 900px) { .guide-grid { grid-template-columns: 1fr; } }
+  .guide-tbl { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
+  .guide-tbl th, .guide-tbl td { border: 1px solid var(--border); padding: 6px 8px; text-align: left; }
+  .guide-tbl th { background: var(--card); color: var(--cyan); font-weight: 600; }
+  .guide-ul { margin: 6px 0 0 16px; padding: 0; font-size: 13px; line-height: 1.55; color: var(--text); }
+  .guide-ul li { margin-bottom: 5px; }
+  .kbd { display: inline-block; padding: 1px 6px; border-radius: 4px; background: var(--card); border: 1px solid var(--border); color: var(--mint); font-size: 11px; font-weight: 600; font-family: ui-monospace, Consolas, monospace; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <!-- Logo fiel ao boot screen do SMK-37 Pro (stage_ui_modern.c: anéis concêntricos + ondas duplas) -->
+    <svg width="46" height="46" viewBox="0 0 88 88" aria-label="Master Stage Logo" style="flex-shrink:0;background:#080b12;border-radius:10px;border:1px solid #222e44;">
+      <circle cx="44" cy="44" r="34" fill="none" stroke="#103e5c" stroke-width="2"/>
+      <circle cx="44" cy="44" r="24" fill="none" stroke="#104842" stroke-width="1.8"/>
+      <polyline fill="none" stroke="#2dd4bf" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"
+        points="6,44 14,34 22,54 30,34 38,54 46,34 54,54 62,34 70,54 78,34 82,44"/>
+      <polyline fill="none" stroke="#38bdf8" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"
+        points="6,44 16,26 28,62 40,26 52,62 64,26 76,62 82,44"/>
+    </svg>
+    <div class="brand-title">
+      <h1>MASTER STAGE</h1>
+      <div class="brand-sub">
+        <span class="brand-badge">SMK-37 PRO</span>
+        <span>SYNTH · ORGAN · FM · DRUMS</span>
+      </div>
+    </div>
+  </div>
+  <div class="status-bar">
+    <select id="midiOut"></select>
+    <select id="midiIn"></select>
+    <button class="primary" id="btnConnect">Conectar USB-MIDI</button>
+    <button id="btnPing">Ping</button>
+    <span class="pill" id="stConn">Desconectado</span>
+    <span class="pill" id="stSD">SD: —</span>
+    <span class="pill" id="stBLE">BLE: —</span>
+  </div>
+</header>
+
+<div class="tabs">
+  <button class="tab active" data-tab="engine">Motor &amp; Performance</button>
+  <button class="tab" data-tab="fx">Efeitos &amp; EQ 4 Bandas</button>
+  <button class="tab" data-tab="dx7">Importador DX7 (.syx)</button>
+  <button class="tab" data-tab="user">16 User Patches</button>
+  <button class="tab" data-tab="setlist">16 Setlists RGB</button>
+  <button class="tab" data-tab="fmdrum">FM Drum Kit (16)</button>
+  <button class="tab" data-tab="guide">Guia Completo</button>
+</div>
+
+<main>
+  <!-- TAB 1: MOTOR & PERFORMANCE -->
+  <section id="pane-engine" class="pane active">
+    <div class="card" style="margin-bottom:14px;">
+      <h2>Performance &amp; Patch Ativo</h2>
+      <div class="row" style="flex-wrap:wrap;">
+        <label>Nome do Patch</label>
+        <input type="text" id="patchName" maxlength="11" value="STAGE PATCH" style="width:160px;" />
+        <label>Motor Slot A</label>
+        <select id="selEng">
+          <option value="1">1 · PCM Multi-Sampler</option>
+          <option value="2">2 · Órgão Tonewheel</option>
+          <option value="3" selected>3 · Síntese FM 6-Op</option>
+          <option value="4">4 · Virtual Analógico / Supersaw</option>
+          <option value="5">5 · Rhodes / Wurli EP (Físico)</option>
+        </select>
+        <label>Modo Teclado</label>
+        <select id="selPerfMode">
+          <option value="0">Single</option>
+          <option value="1">Layer (2 Timbres)</option>
+          <option value="2">Split</option>
+          <option value="3">Arranjador (3 Sons)</option>
+        </select>
+        <label>Split Note</label>
+        <input type="range" id="splitNote" min="36" max="84" value="60" style="max-width:120px;" />
+        <span class="val" id="splitNoteVal">C4</span>
+        <button class="primary" id="btnSendLive">Enviar Ao Vivo (Slot A)</button>
+      </div>
+    </div>
+
+    <div class="grid">
+      <!-- ORGAN -->
+      <div class="card" id="cardOrgan">
+        <h2>Órgão Tonewheel · 9 Drawbars &amp; Rotary</h2>
+        <div class="drawbars" id="drawbarBox"></div>
+        <div class="row"><label>Key Click</label><input type="range" id="orgClick" min="0" max="100" value="55"><span class="val" id="orgClickV">55</span></div>
+        <div class="row"><label>Overdrive</label><input type="range" id="orgDrive" min="0" max="100" value="25"><span class="val" id="orgDriveV">25</span></div>
+        <div class="row">
+          <label><input type="checkbox" id="orgPerc" checked> Percussion</label>
+          <label><input type="checkbox" id="orgPerc3"> 3rd Harm</label>
+          <label><input type="checkbox" id="orgRotary" checked> Rotary</label>
+          <label><input type="checkbox" id="orgFast"> Fast</label>
+        </div>
+      </div>
+
+      <!-- FM 6-OP -->
+      <div class="card" id="cardFM">
+        <h2>Síntese FM 6 Operadores (DX7)</h2>
+        <div class="row">
+          <label>Algoritmo (1–32)</label>
+          <input type="range" id="fmAlg" min="0" max="31" value="4">
+          <span class="val" id="fmAlgV">5</span>
+          <label style="min-width:62px;margin-left:6px;">Feedback</label>
+          <input type="range" id="fmFb" min="0" max="7" value="5" style="max-width:70px">
+          <span class="val" id="fmFbV">5</span>
+        </div>
+        <div id="fmAlgDiagram" style="background:#0a0f1c;border:1px solid var(--border);border-radius:8px;padding:6px 8px;margin-bottom:8px;display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;color:var(--dim);"></div>
+        <div class="row">
+          <label>Brilho / Atk / Rel</label>
+          <input type="range" id="fmBright" min="0" max="100" value="50" title="Brilho dos moduladores"><span class="val" id="fmBrightV">50</span>
+          <input type="range" id="fmAtk" min="0" max="100" value="50" title="Attack Global"><span class="val" id="fmAtkV">50</span>
+          <input type="range" id="fmRel" min="0" max="100" value="50" title="Release Global"><span class="val" id="fmRelV">50</span>
+        </div>
+        <div class="row">
+          <label>Spread</label>
+          <input type="range" id="fmSpread" min="0" max="100" value="28" title="Stereo Voice Spread"><span class="val" id="fmSpreadV">28</span>
+        </div>
+        <div class="row">
+          <label>LFO / PMD / AMD</label>
+          <select id="fmLfoW" style="max-width:74px;"><option value="0">Tri</option><option value="1">SawDn</option><option value="2">SawUp</option><option value="3">Sqr</option><option value="4" selected>Sine</option><option value="5">S&amp;H</option></select>
+          <input type="range" id="fmLfoSpd" min="0" max="99" value="32" title="LFO Speed"><span class="val" id="fmLfoSpdV">32</span>
+          <input type="range" id="fmLfoPmd" min="0" max="99" value="0" title="Pitch Mod Depth"><span class="val" id="fmLfoPmdV">0</span>
+          <input type="range" id="fmLfoAmd" min="0" max="99" value="0" title="Amp Mod Depth"><span class="val" id="fmLfoAmdV">0</span>
+        </div>
+        <div class="row" style="justify-content:space-between;">
+          <label><input type="checkbox" id="fmKeySync" checked> Osc Key Sync</label>
+          <div style="display:flex;gap:4px;align-items:center;">
+            <span style="font-size:11px;color:var(--dim);">Detalhe OP:</span>
+            <select id="fmOpSel" style="padding:2px 6px;font-size:11px;">
+              <option value="0">OP 1</option><option value="1">OP 2</option><option value="2">OP 3</option>
+              <option value="3">OP 4</option><option value="4">OP 5</option><option value="5">OP 6</option>
+            </select>
+          </div>
+        </div>
+        <div id="fmOpsBox"></div>
+        <div class="osc-box" style="margin-top:8px;margin-bottom:0;">
+          <div class="osc-title" id="fmOpDetTitle">OP 1 · Fine / Detune / Envelope</div>
+          <div class="row">
+            <label>Fine / Detune / Vel</label>
+            <input type="range" id="fmOpFine" min="0" max="99" value="0" title="Fine"><span class="val" id="fmOpFineV">0</span>
+            <input type="range" id="fmOpDet" min="-7" max="7" value="0" title="Detune -7..+7"><span class="val" id="fmOpDetV">0</span>
+            <input type="range" id="fmOpVel" min="0" max="7" value="3" style="max-width:55px;" title="Vel Sens 0..7"><span class="val" id="fmOpVelV">3</span>
+            <label style="min-width:auto;"><input type="checkbox" id="fmOpFixed"> FixHz</label>
+          </div>
+          <div class="row">
+            <label>EG Rates (R1–R4)</label>
+            <input type="range" id="fmR0" min="0" max="99" value="96" title="R1"><span class="val" id="fmR0V">96</span>
+            <input type="range" id="fmR1" min="0" max="99" value="45" title="R2"><span class="val" id="fmR1V">45</span>
+            <input type="range" id="fmR2" min="0" max="99" value="25" title="R3"><span class="val" id="fmR2V">25</span>
+            <input type="range" id="fmR3" min="0" max="99" value="58" title="R4"><span class="val" id="fmR3V">58</span>
+          </div>
+          <div class="row">
+            <label>EG Levels (L1–L4)</label>
+            <input type="range" id="fmL0" min="0" max="99" value="99" title="L1"><span class="val" id="fmL0V">99</span>
+            <input type="range" id="fmL1" min="0" max="99" value="75" title="L2"><span class="val" id="fmL1V">75</span>
+            <input type="range" id="fmL2" min="0" max="99" value="0" title="L3"><span class="val" id="fmL2V">0</span>
+            <input type="range" id="fmL3" min="0" max="99" value="0" title="L4"><span class="val" id="fmL3V">0</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- VA / SUPERSAW -->
+      <div class="card" id="cardVA">
+        <h2>Virtual Analógico · 3 Osciladores</h2>
+
+        <div class="osc-box">
+          <div class="osc-title">OSC 1 + Sub</div>
+          <div class="row">
+            <select id="vaWave" style="flex:1;"><option value="0">Saw</option><option value="1">Pulse / PWM</option><option value="2">Triangle</option><option value="3" selected>Supersaw 5x</option><option value="4">DWGS Digital</option></select>
+            <select id="vaDwgs" style="flex:1;"><option value="0">DWGS: Organ</option><option value="1">DWGS: Bell</option><option value="2">DWGS: Vox</option><option value="3">DWGS: Brass</option><option value="4">DWGS: EP</option><option value="5">DWGS: Reed</option><option value="6">DWGS: Bass</option><option value="7">DWGS: Air</option></select>
+          </div>
+          <div class="row"><label>Detune / Sub</label>
+            <input type="range" id="vaDet" min="0" max="100" value="55" title="Detune"><span class="val" id="vaDetV">55</span>
+            <input type="range" id="vaSub" min="0" max="100" value="25" title="Sub -1 oct"><span class="val" id="vaSubV">25</span>
+          </div>
+        </div>
+
+        <div class="osc-box">
+          <div class="osc-title">OSC 2 &amp; XMod</div>
+          <div class="row">
+            <select id="vaO2W" style="flex:1;"><option value="0">Saw</option><option value="1">Pulse</option><option value="2">Tri</option><option value="3">Noise</option></select>
+            <select id="vaXmod" style="flex:1;"><option value="0">XMod: OFF</option><option value="1">Hard Sync</option><option value="2">Ring Mod</option></select>
+          </div>
+          <div class="row"><label>Semi (-24..+24)</label><input type="range" id="vaO2S" min="-24" max="24" value="0"><span class="val" id="vaO2SV">0</span></div>
+          <div class="row"><label>Detune / Mix</label>
+            <input type="range" id="vaO2D" min="0" max="100" value="22" title="Detune"><span class="val" id="vaO2DV">22</span>
+            <input type="range" id="vaO2L" min="0" max="100" value="60" title="Mix"><span class="val" id="vaO2LV">60</span>
+          </div>
+        </div>
+
+        <div class="osc-box">
+          <div class="osc-title">OSC 3</div>
+          <div class="row">
+            <select id="vaO3W" style="width:92px;"><option value="0">Saw</option><option value="1">Pulse</option><option value="2" selected>Tri</option><option value="3">Noise</option></select>
+            <label style="min-width:34px;">Semi</label>
+            <input type="range" id="vaO3S" min="-24" max="24" value="12"><span class="val" id="vaO3SV">12</span>
+          </div>
+          <div class="row"><label>Detune / Mix</label>
+            <input type="range" id="vaO3D" min="0" max="100" value="15" title="Detune"><span class="val" id="vaO3DV">15</span>
+            <input type="range" id="vaO3L" min="0" max="100" value="35" title="Mix"><span class="val" id="vaO3LV">35</span>
+          </div>
+        </div>
+
+        <div class="osc-box" style="border-color:var(--cyan-d);">
+          <div class="osc-title" style="color:var(--cyan);">MIXER DOS OSCILADORES (OSC 1 / SUB / OSC 2 / OSC 3)</div>
+          <div class="row"><label style="color:var(--cyan);">OSC 1</label><input type="range" id="vaO1L" min="0" max="100" value="100" style="accent-color:var(--cyan);"><span class="val" id="vaO1LV" style="color:var(--cyan);">100</span></div>
+          <div class="row"><label style="color:var(--mint);">SUB (-1 oct)</label><input type="range" id="vaSubMix" min="0" max="100" value="25" style="accent-color:var(--mint);"><span class="val" id="vaSubMixV" style="color:var(--mint);">25</span></div>
+          <div class="row"><label style="color:var(--purple);">OSC 2</label><input type="range" id="vaO2LMix" min="0" max="100" value="60" style="accent-color:var(--purple);"><span class="val" id="vaO2LMixV" style="color:var(--purple);">60</span></div>
+          <div class="row"><label style="color:var(--orange);">OSC 3</label><input type="range" id="vaO3LMix" min="0" max="100" value="35" style="accent-color:var(--orange);"><span class="val" id="vaO3LMixV" style="color:var(--orange);">35</span></div>
+        </div>
+
+        <div class="row"><label>Filtro / Voz</label>
+          <select id="vaFtype" style="flex:1;"><option value="0">Low-Pass 12dB</option><option value="1">Band-Pass</option><option value="2">High-Pass</option><option value="3">Moog Ladder 24dB</option></select>
+          <select id="vaPolyMode" style="flex:1;"><option value="0">Poly</option><option value="1">Mono</option><option value="2">Legato</option></select>
+        </div>
+        <div class="row"><label>Pitch Bend (st)</label><input type="range" id="vaBend" min="1" max="12" value="2" oninput="$('vaBendV').textContent=this.value+'st'"><span class="val" id="vaBendV">2st</span></div>
+        <div class="row"><label>Cutoff / Reso</label>
+          <input type="range" id="vaCut" min="0" max="100" value="55" title="Cutoff"><span class="val" id="vaCutV">55</span>
+          <input type="range" id="vaRes" min="0" max="100" value="25" title="Resonance"><span class="val" id="vaResV">25</span>
+        </div>
+        <div class="row"><label>F.Env / Glide</label>
+          <input type="range" id="vaFenv" min="0" max="100" value="40" title="Filter Env"><span class="val" id="vaFenvV">40</span>
+          <input type="range" id="vaGlide" min="0" max="100" value="0" title="Glide"><span class="val" id="vaGlideV">0</span>
+        </div>
+        <div class="row"><label>Attack / Release</label>
+          <input type="range" id="vaAtt" min="0" max="100" value="12" title="Attack"><span class="val" id="vaAttV">12</span>
+          <input type="range" id="vaRel" min="0" max="100" value="38" title="Release"><span class="val" id="vaRelV">38</span>
+        </div>
+        <div class="row"><label>LFO (Wave/Rt/Dp)</label>
+          <select id="vaLfoW" style="width:68px;"><option value="0">Sine</option><option value="1">Tri</option><option value="2">S&amp;H</option></select>
+          <input type="range" id="vaLfoR" min="0" max="100" value="42" title="Rate"><span class="val" id="vaLfoRV">42</span>
+          <input type="range" id="vaLfoD" min="0" max="100" value="18" title="Depth"><span class="val" id="vaLfoDV">18</span>
+        </div>
+        <div class="row"><label>PolyMod / Spread</label>
+          <input type="range" id="vaPmod" min="0" max="100" value="18" title="Poly-Mod"><span class="val" id="vaPmodV">18</span>
+          <input type="range" id="vaSpr" min="0" max="100" value="60" title="Stereo Spread"><span class="val" id="vaSprV">60</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 2: FX & 4-BAND EQ -->
+  <section id="pane-fx" class="pane">
+    <div class="grid">
+      <div class="card" id="fxCard1">
+        <h2>1 · Chorus Estéreo (Fader 1)</h2>
+        <div class="row"><label>Mix</label><input type="range" id="fxChMix" min="0" max="100" value="25"><span class="val" id="fxChMixV">25</span></div>
+        <div class="row"><label>Rate</label><input type="range" id="fxChRate" min="0" max="100" value="28"><span class="val" id="fxChRateV">28</span></div>
+        <div class="row"><label>Depth</label><input type="range" id="fxChDepth" min="0" max="100" value="45"><span class="val" id="fxChDepthV">45</span></div>
+      </div>
+      <div class="card" id="fxCard2">
+        <h2>2 · Delay Estéreo Ping-Pong (Fader 2)</h2>
+        <div class="row"><label>Mix</label><input type="range" id="fxDlMix" min="0" max="100" value="15"><span class="val" id="fxDlMixV">15</span></div>
+        <div class="row"><label>Time</label><input type="range" id="fxDlTime" min="0" max="100" value="45"><span class="val" id="fxDlTimeV">45</span></div>
+        <div class="row"><label>Feedback</label><input type="range" id="fxDlFb" min="0" max="100" value="35"><span class="val" id="fxDlFbV">35</span></div>
+        <div class="row"><label><input type="checkbox" id="fxDlPingPong" checked> Ping-Pong Estéreo (L↔R)</label></div>
+      </div>
+      <div class="card" id="fxCard3">
+        <h2>3 · Reverb FDN (Fader 3)</h2>
+        <div class="row"><label>Mix</label><input type="range" id="fxRvMix" min="0" max="100" value="35"><span class="val" id="fxRvMixV">35</span></div>
+        <div class="row"><label>Size</label><input type="range" id="fxRvSize" min="0" max="100" value="50"><span class="val" id="fxRvSizeV">50</span></div>
+        <div class="row"><label>Damping</label><input type="range" id="fxRvDamp" min="0" max="100" value="40"><span class="val" id="fxRvDampV">40</span></div>
+      </div>
+      <div class="card" id="fxCard4">
+        <h2>4 · Modulação Insert (Fader 4) &amp; Limiter</h2>
+        <div class="row"><label>Tipo</label>
+          <select id="fxModType"><option value="0">OFF</option><option value="1">Tremolo</option><option value="2">Auto-Pan Estéreo</option><option value="3">Phaser 4-Estágios</option></select>
+        </div>
+        <div class="row"><label>Depth / Mix</label><input type="range" id="fxModDepth" min="0" max="100" value="50"><span class="val" id="fxModDepthV">50</span></div>
+        <div class="row"><label>Rate</label><input type="range" id="fxModRate" min="0" max="100" value="35"><span class="val" id="fxModRateV">35</span></div>
+        <div class="row"><label>Feedback/Shape</label><input type="range" id="fxModFb" min="0" max="100" value="40"><span class="val" id="fxModFbV">40</span></div>
+        <div class="row"><label><input type="checkbox" id="fxLimiter" checked> Soft-Limiter Master ON</label></div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:14px;">
+      <h2>Equalizador de 4 Bandas (Fixed-Point Biquad/SVF)</h2>
+      <div class="eq-grid">
+        <div class="eq-band-0">
+          <div class="row"><label>Low Shelf dB</label><input type="range" id="eqG0" min="-12" max="12" value="0"><span class="val" id="eqG0V">0</span></div>
+          <div class="row"><label>Freq (60–250Hz)</label><input type="range" id="eqF0" min="0" max="100" value="40"><span class="val" id="eqF0V">136</span></div>
+        </div>
+        <div class="eq-band-1">
+          <div class="row"><label>Low-Mid dB</label><input type="range" id="eqG1" min="-12" max="12" value="0"><span class="val" id="eqG1V">0</span></div>
+          <div class="row"><label>Freq (200–1.2k)</label><input type="range" id="eqF1" min="0" max="100" value="40"><span class="val" id="eqF1V">600</span></div>
+        </div>
+        <div class="eq-band-2">
+          <div class="row"><label>High-Mid dB</label><input type="range" id="eqG2" min="-12" max="12" value="0"><span class="val" id="eqG2V">0</span></div>
+          <div class="row"><label>Freq (1–5 kHz)</label><input type="range" id="eqF2" min="0" max="100" value="45"><span class="val" id="eqF2V">2.8k</span></div>
+        </div>
+        <div class="eq-band-3">
+          <div class="row"><label>High Shelf dB</label><input type="range" id="eqG3" min="-12" max="12" value="0"><span class="val" id="eqG3V">0</span></div>
+          <div class="row"><label>Freq (4–14 kHz)</label><input type="range" id="eqF3" min="0" max="100" value="50"><span class="val" id="eqF3V">9.0k</span></div>
+        </div>
+      </div>
+      <div style="margin-top:10px;text-align:right;">
+        <button class="primary" id="btnSendFX">Aplicar FX &amp; EQ Ao Vivo</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 3: DX7 .SYX IMPORTER -->
+  <section id="pane-dx7" class="pane">
+    <div class="dropzone" id="syxDrop">
+      <strong>Arraste um arquivo DX7 .syx aqui</strong> (banco de 32 vozes 4.104 bytes ou voz avulsa 163/155/128 bytes) ou clique para selecionar
+      <input type="file" id="syxFile" accept=".syx,.SYX" style="display:none;" />
+    </div>
+    <div class="row" style="margin-bottom:12px;">
+      <label>Destino ao Salvar:</label>
+      <select id="syxDestSlot"></select>
+      <span style="color:var(--dim);font-size:12px;">Clique em <b>Tocar</b> para audicionar ao vivo no Slot A ou <b>Salvar</b> para gravar na Flash (`FL_DATA`).</span>
+    </div>
+    <div class="syx-list" id="syxList"></div>
+  </section>
+
+  <!-- TAB 4: 16 USER PATCHES -->
+  <section id="pane-user" class="pane">
+    <div class="card">
+      <h2>Gerenciador dos 16 User Patches Internos (FL_DATA)</h2>
+      <div class="pad-grid" id="userGrid"></div>
+      <div class="row" style="margin-top:14px;flex-wrap:wrap;">
+        <button id="btnUserRead">Ler Slot do SMK-37</button>
+        <button class="primary" id="btnUserSave">Salvar Patch Atual neste Slot</button>
+        <button id="btnExportJSON">Exportar Backup JSON</button>
+        <button id="btnImportJSON">Importar JSON</button>
+        <input type="file" id="jsonFile" accept=".json" style="display:none;" />
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 5: 16 SETLISTS RGB -->
+  <section id="pane-setlist" class="pane">
+    <div class="card">
+      <h2>16 Pads de Setlist / Favoritos RGB (FL_DATA)</h2>
+      <div class="pad-grid" id="setlistGrid"></div>
+      <div class="row" style="margin-top:14px;flex-wrap:wrap;">
+        <label>Nome</label><input type="text" id="slName" maxlength="11" value="CONCERT PNO" />
+        <label>Cor / Categoria</label>
+        <select id="slCat">
+          <option value="1">Dourado · Piano</option><option value="2">Vermelho · Órgão</option>
+          <option value="3">Ciano · FM / EP</option><option value="4">Roxo · VA / Synth</option>
+          <option value="5">Verde · Brass</option><option value="6">Âmbar · Bateria</option>
+          <option value="7">Azul · Layer / Split</option>
+        </select>
+        <label>Modo</label>
+        <select id="slMode"><option value="0">Single</option><option value="1">Layer</option><option value="2">Split</option><option value="3">Arranjador</option></select>
+        <button id="btnSlRead">Ler do SMK-37</button>
+        <button class="primary" id="btnSlSave">Gravar Setlist na Flash</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 6: 16-PIECE EDITABLE FM DRUM KIT -->
+  <section id="pane-fmdrum" class="pane">
+    <div class="card">
+      <h2>FM Drum Kit de 16 Peças (Editável &amp; Persistente em FL_DATA)</h2>
+      <div class="pad-grid" id="drumGrid"></div>
+      <div class="grid" style="margin-top:14px;">
+        <div class="card" style="background:#17171f;">
+          <h3>Peça Selecionada (<span id="drPadTitle">PAD 1 · Kick Punch</span>)</h3>
+          <div class="row"><label>Nome (11c)</label><input type="text" id="drName" maxlength="11" value="Kick Punch" /></div>
+          <div class="row"><label>Modo Síntese</label>
+            <select id="drMode"><option value="0">0 · Tone (Kick/Tom/Conga)</option><option value="1">1 · Snare (Body + Noise)</option><option value="2">2 · Metallic (HH/Cym/Bell)</option></select>
+          </div>
+          <div class="row"><label>Choke Group</label>
+            <select id="drChoke"><option value="0">0 · Nenhum</option><option value="1">1 · Hi-Hat Choke</option><option value="2">2 · Grupo 2</option></select>
+          </div>
+          <div class="row"><label>Pitch (0–127)</label><input type="range" id="drPitch" min="0" max="127" value="36"><span class="val" id="drPitchV">36</span></div>
+          <div class="row"><label>Pitch Sweep</label><input type="range" id="drSweep" min="0" max="100" value="88"><span class="val" id="drSweepV">88</span></div>
+        </div>
+        <div class="card" style="background:#17171f;">
+          <h3>Timbre, Decay &amp; Mix</h3>
+          <div class="row"><label>Decay</label><input type="range" id="drDecay" min="0" max="100" value="48"><span class="val" id="drDecayV">48</span></div>
+          <div class="row"><label>Mod Index</label><input type="range" id="drMod" min="0" max="100" value="55"><span class="val" id="drModV">55</span></div>
+          <div class="row"><label>Noise / FB</label><input type="range" id="drNoise" min="0" max="100" value="10"><span class="val" id="drNoiseV">10</span></div>
+          <div class="row"><label>Volume</label><input type="range" id="drVol" min="0" max="127" value="120"><span class="val" id="drVolV">120</span></div>
+          <div class="row"><label>Pan (-64..+63)</label><input type="range" id="drPan" min="-64" max="63" value="0"><span class="val" id="drPanV">0</span></div>
+        </div>
+      </div>
+      <div class="row" style="margin-top:14px;flex-wrap:wrap;">
+        <button class="primary" id="btnDrSend">Audicionar / Enviar Ao Vivo</button>
+        <button id="btnDrRead">Ler Peça do SMK-37</button>
+        <button class="primary" id="btnDrSave">Salvar Kit na Flash (FL_DATA)</button>
+        <button id="btnDrReset">Resetar Kit de Fábrica</button>
+        <select id="drSource">
+          <option value="2">Fonte: FM Drum Kit (Sem SD)</option>
+          <option value="3">Fonte: SD PCM (/BANKS/DRUMS.MSB)</option>
+        </select>
+        <button id="btnDrExport">Exportar Kit JSON</button>
+        <button id="btnDrImport">Importar Kit JSON</button>
+        <input type="file" id="drJsonFile" accept=".json" style="display:none;" />
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 7: GUIA COMPLETO DA MASTER STAGE FIRMWARE -->
+  <section id="pane-guide" class="pane">
+    <div class="guide-grid">
+      <div class="card">
+        <h2>1 · Tela Principal (<span class="kbd">PATCH</span>) &amp; Layer / Split</h2>
+        <ul class="guide-ul">
+          <li><b><span class="kbd">K1</span> (eng A/B):</b> alterna os <b>5 motores</b>: <b>Piano</b> (#01 Concert, #02 Bright, #03 M1 Piano, #04 Felt), <b>Organ</b> (Hammond B3), <b>FM 6-Op</b> (DX7), <b>VA Synth</b> (Supersaw/Oberheim) e <b>Rhodes EP</b> (Modelagem física).</li>
+          <li><b><span class="kbd">K2</span> (pre A/B) ou <span class="kbd">&lt;</span> / <span class="kbd">&gt;</span>:</b> troca o preset do motor atual (as setas funcionam em qualquer tela!).</li>
+          <li><b><span class="kbd">K3</span> (mode):</b> alterna <span class="kbd">SINGLE</span>, <span class="kbd">LAYER</span>, <span class="kbd">SPLIT</span> e <span class="kbd">ACCOMP</span>.</li>
+          <li><b><span class="kbd">K4</span> (pads):</b> alterna o modo dos 16 pads (<span class="kbd">Setlist</span>, <span class="kbd">FM Drum</span>, <span class="kbd">Arrang</span>).</li>
+          <li><b><span class="kbd">SCALE</span>:</b> toque curto alterna Single / Layer / Split; <b>segure + tecla</b> define o ponto de Split (<i>Split Learn</i>).</li>
+          <li><b>2º toque em <span class="kbd">PATCH</span>:</b> em Layer/Split, alterna edição entre <b>Slot A</b> e <b>Slot B</b>. <b>Patch Remain</b> preserva notas sustentadas ao trocar de som.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <h2>2 · Edição dos Motores (<span class="kbd">PARA</span>)</h2>
+        <ul class="guide-ul">
+          <li><b>Piano (PCM):</b> <span class="kbd">K1</span> Tone, <span class="kbd">K2</span> Brilho, <span class="kbd">K3</span> Ressonância, <span class="kbd">K4</span> Pad de fundo.</li>
+          <li><b>Órgão Tonewheel B3 (3 páginas):</b>
+            <br>· 1º toque: <span class="kbd">K1</span> Drive, <span class="kbd">K2</span> Rotary (<span class="kbd">OFF/SLOW/FAST</span>), <span class="kbd">K3</span> Percussion (<span class="kbd">OFF/2ND/3RD</span>), <span class="kbd">K4</span> Key Click.
+            <br>· 2º toque (<b>DB 1-7</b>): 7 knobs ao mesmo tempo — <span class="kbd">K1–K4</span> (<span class="kbd">16'</span>, <span class="kbd">5⅓'</span>, <span class="kbd">8'</span>, <span class="kbd">4'</span>) + <span class="kbd">K6–K8</span> (<span class="kbd">2⅔'</span>, <span class="kbd">2'</span>, <span class="kbd">1⅗'</span>). <i>(No SMK-37 Pro, o knob 5 (<span class="kbd">K5</span>) é dedicado exclusivamente ao Volume Geral / Master Volume.)</i>
+            <br>· 3º toque (<b>DB 6-9</b>): <span class="kbd">K1–K4</span> (<span class="kbd">2'</span>, <span class="kbd">1⅗'</span>, <span class="kbd">1⅓'</span>, <span class="kbd">1'</span>).
+          </li>
+          <li><b>VA Synth (7 páginas):</b>
+            <br>· 1/7 <b>FILT+VOX</b> (Cutoff, Reso, Glide, Poly/Mono/Legato) · 2/7 <b>WAVE+FLT</b> (Wave 1 + DWGS, Filt 12dB/Moog24, Sub, F.Env)
+            <br>· 3/7 <b>ADSR ENV</b> (Attack, Decay, Sustain, Release) · 4/7 <b>LFO+MOD</b> (Rate, Depth, Poly-Mod, Spread)
+            <br>· 5/7 <b>XMOD+DWGS</b> (Sync/Ring, DWGS 1–8, LFO Sine/Tri/S&amp;H, Vel→Cut) · 6/7 <b>OSC 2</b> &amp; 7/7 <b>OSC 3</b>.
+          </li>
+          <li><b>FM 6-Op:</b> <span class="kbd">K1</span> Algoritmo (1..32), <span class="kbd">K2</span> Feedback, <span class="kbd">K3</span> Mod OP2, <span class="kbd">K4</span> Release.</li>
+          <li><b>Rhodes EP (8 presets):</b> <span class="kbd">K1</span> Tine, <span class="kbd">K2</span> Bark (velocity), <span class="kbd">K3</span> Tremolo, <span class="kbd">K4</span> Rate.</li>
+          <li><b>FM Drum Kit (em modo <span class="kbd">FM DRUM</span>):</b> toque o pad para selecionar; edite Pitch/Sweep/Decay/Mod (1/2) e Noise/Vol/Pan/Mode (2/2). <b>Segure <span class="kbd">PARA</span> (1s)</b> para salvar na Flash.</li>
+        </ul>
+      </div>
+
+      <div class="card guide-full">
+        <h2>3 · Cadeia de Efeitos &amp; EQ (<span class="kbd">FX</span> · 7 Telas)</h2>
+        <table class="guide-tbl">
+          <thead><tr><th>Toque</th><th>Tela</th><th>K1</th><th>K2</th><th>K3</th><th>K4</th></tr></thead>
+          <tbody>
+            <tr><td><b>1º</b></td><td>1/7 FX MIX</td><td>Chorus Mix</td><td>Delay Mix</td><td>Reverb Mix</td><td>Limiter ON/OFF</td></tr>
+            <tr><td><b>2º</b></td><td>2/7 ROTARY</td><td>OFF/SLOW/FAST</td><td>Drive</td><td>Slow Hz (3.5)</td><td>Fast Hz (7.0)</td></tr>
+            <tr><td><b>3º</b></td><td>3/7 CHORUS</td><td>Mix</td><td>Rate</td><td>Depth</td><td>ON / OFF</td></tr>
+            <tr><td><b>4º</b></td><td>4/7 DELAY</td><td>Mix</td><td>Time</td><td>Feedback</td><td>Norm / PingP</td></tr>
+            <tr><td><b>5º</b></td><td>5/7 REVERB</td><td>Mix</td><td>Size</td><td>Damping</td><td>ON / OFF</td></tr>
+            <tr><td><b>6º</b></td><td>6/7 EQ 4B</td><td>Low ±12dB</td><td>Low-Mid ±12dB</td><td>High-Mid ±12dB</td><td>High ±12dB</td></tr>
+            <tr><td><b>7º</b></td><td>7/7 INSERT</td><td>OFF/Trem/Pan/Phas</td><td>Rate</td><td>Depth</td><td>Limiter ON/OFF</td></tr>
+          </tbody>
+        </table>
+        <p style="font-size:12px;color:var(--dim);margin:8px 0 0;">Dica: segure <span class="kbd">FX</span> por <b>0,6 s</b> para disparar <b>PANIC</b> (All Notes Off).</p>
+      </div>
+
+      <div class="card guide-full">
+        <h2>4 · Pads (<span class="kbd">SEQ</span>), Overdub Looper, Arranjador &amp; Hardware</h2>
+        <ul class="guide-ul">
+          <li><b><span class="kbd">SEQ</span> (3 modos dos 16 Pads):</b> <b>Setlist RGB</b> (segure pad 1s para salvar preset), <b>FM Drum Kit</b> (16 peças), <b>Arranger</b> (Pads 1–4 A–D, 5 Fill, 6 Intro/End, 7 Sync, 9–16 Acordes).</li>
+          <li><b>Overdub Looper MIDI (modos Setlist / FM Drum):</b> <span class="kbd">SEQ PLAY</span> inicia/para o loop (512 eventos quantizados em 16th); <span class="kbd">SEQ REC</span> grava camadas em overdub (<span class="kbd">L1</span>, <span class="kbd">L2</span>...); <b>segure <span class="kbd">SEQ REC</span> (0,8 s)</b> para <b>Undo</b> da última camada.</li>
+          <li><b>Modo Arranger:</b> <span class="kbd">SEQ PLAY</span> inicia/para o ritmo e <span class="kbd">SEQ REC</span> trava/solta o Sustain. <span class="kbd">CHORD</span> ativa Pads de Acordes; <span class="kbd">ARP</span> / <span class="kbd">NOTE REPEAT</span> controlam o Arpejador.</li>
+          <li><b>Knobs Globais:</b> No SMK-37 Pro, o knob 5 (<span class="kbd">K5</span>) é dedicado exclusivamente ao <b>Volume Geral (Master Volume)</b> · <span class="kbd">K6</span> BPM · <span class="kbd">K7</span> Vol Slot B · <span class="kbd">K8</span> Reverb. <span class="kbd">KNOB BANK</span> alterna Engine / MIDI CC.</li>
+          <li><b><span class="kbd">FADER BANK</span> (Pickup):</b> <b>MIXER</b> (Slot A/B/C/Pedal), <b>FX</b> (Chorus/Delay/Reverb/Mod) e <b>DRAWBARS</b> (1–4).</li>
+          <li><b>Mod Wheel (Patch Morph):</b> Rotary Slow↔Fast (Órgão), Filtro+LFO (VA), Tremolo+Bark (Rhodes), Swell da Camada B (Layer).</li>
+          <li><b><span class="kbd">BT</span> &amp; <span class="kbd">GLOBE</span>:</b> <span class="kbd">BT</span> liga/desliga BLE-MIDI; <span class="kbd">GLOBE</span> abre Sistema (Local, Brilho LEDs, Drums, BLE) e, no 2º toque, a tela de Atalhos.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <div id="log">Pronto. Conecte o M-VAVE SMK-37 Pro via USB e clique em "Conectar USB-MIDI".</div>
+</main>
+
+<script>
+const MFR = 0x7D, DEV = 0x37;
+const CMD = { PING: 0x01, SET_LIVE: 0x10, SAVE_USER: 0x11, GET_USER: 0x12, VA_EXT: 0x13, DX7_LOAD: 0x20, SL_SET: 0x30, SL_GET: 0x31, DR_SET: 0x40, DR_SAVE: 0x41, DR_GET: 0x42 };
+const CAT_HEX = ['#444','#daa520','#e84a27','#23c8eb','#a855f7','#2dd25f','#f09114','#5aa5fa'];
+const NOTES = ['C','C#','D','Eb','E','F','F#','G','Ab','A','Bb','B'];
+const DB_LBL = ["16'","5⅓'","8'","4'","2⅔'","2'","1⅗'","1⅓'","1'"];
+const FACTORY_DRUMS = [
+  { pitch:34, sweep:88, decay:32, mod:48, noise:12, vol:122, pan:0,   choke:0, rn:2,  rd:1,  mode:0, name:'KICK PUNCH' },
+  { pitch:29, sweep:72, decay:68, mod:22, noise:5,  vol:125, pan:0,   choke:0, rn:1,  rd:1,  mode:0, name:'KICK 808' },
+  { pitch:52, sweep:42, decay:34, mod:58, noise:78, vol:118, pan:-4,  choke:0, rn:5,  rd:2,  mode:1, name:'SNARE 80S' },
+  { pitch:69, sweep:30, decay:14, mod:72, noise:28, vol:108, pan:10,  choke:0, rn:7,  rd:2,  mode:1, name:'RIMSHOT' },
+  { pitch:58, sweep:18, decay:36, mod:45, noise:92, vol:112, pan:8,   choke:0, rn:9,  rd:4,  mode:1, name:'CLAP' },
+  { pitch:86, sweep:5,  decay:12, mod:85, noise:80, vol:96,  pan:-18, choke:1, rn:17, rd:5,  mode:2, name:'CLOSED HH' },
+  { pitch:86, sweep:5,  decay:58, mod:88, noise:82, vol:100, pan:-18, choke:1, rn:17, rd:5,  mode:2, name:'OPEN HH' },
+  { pitch:41, sweep:55, decay:48, mod:32, noise:8,  vol:112, pan:-22, choke:0, rn:3,  rd:2,  mode:0, name:'LOW TOM' },
+  { pitch:47, sweep:52, decay:44, mod:34, noise:8,  vol:110, pan:0,   choke:0, rn:3,  rd:2,  mode:0, name:'MID TOM' },
+  { pitch:53, sweep:48, decay:40, mod:36, noise:8,  vol:108, pan:22,  choke:0, rn:3,  rd:2,  mode:0, name:'HIGH TOM' },
+  { pitch:82, sweep:8,  decay:86, mod:92, noise:88, vol:104, pan:28,  choke:0, rn:23, rd:7,  mode:2, name:'CRASH CYM' },
+  { pitch:88, sweep:4,  decay:74, mod:80, noise:55, vol:98,  pan:-26, choke:0, rn:19, rd:5,  mode:2, name:'RIDE CYM' },
+  { pitch:74, sweep:6,  decay:30, mod:82, noise:35, vol:102, pan:14,  choke:0, rn:15, rd:10, mode:2, name:'COWBELL 808' },
+  { pitch:50, sweep:38, decay:36, mod:40, noise:10, vol:110, pan:-14, choke:2, rn:2,  rd:1,  mode:0, name:'LOW CONGA' },
+  { pitch:57, sweep:36, decay:32, mod:44, noise:10, vol:108, pan:14,  choke:2, rn:2,  rd:1,  mode:0, name:'HIGH CONGA' },
+  { pitch:92, sweep:4,  decay:24, mod:76, noise:90, vol:94,  pan:20,  choke:0, rn:21, rd:6,  mode:2, name:'TAMB/SHAKER' }
+];
+
+let midiAccess = null, midiOut = null, midiIn = null;
+let selectedUser = 0, selectedSetlist = 0, selectedDrum = 0;
+let drumKit = FACTORY_DRUMS.map(d => ({ ...d }));
+let userCache = Array.from({length: 16}, (_, i) => ({ name: `USER ${i+1}`, bytes: null }));
+let setlistCache = Array.from({length: 16}, (_, i) => ({ name: `PAD ${i+1}`, cat: (i % 7) + 1, mode: 0, split: 60 }));
+let loadedSyxVoices = [];
+
+const $ = id => document.getElementById(id);
+const log = msg => { const el = $('log'); el.innerHTML = `[${new Date().toLocaleTimeString()}] ${msg}<br>` + el.innerHTML; };
+
+function packNibbles(bytes) {
+  const out = [];
+  for (let i = 0; i < bytes.length; i++) { out.push(bytes[i] & 0x0F, (bytes[i] >> 4) & 0x0F); }
+  return out;
+}
+function unpackNibbles(nibs, nBytes) {
+  const out = new Uint8Array(nBytes);
+  for (let i = 0; i < nBytes; i++) out[i] = (nibs[2*i] & 0x0F) | ((nibs[2*i+1] & 0x0F) << 4);
+  return out;
+}
+
+// Build 148-byte user_patch_t aligned byte-for-byte with app/stage/stage_user_patches.h
+function buildUserPatchBytes() {
+  const b = new Uint8Array(148);
+  const eng = parseInt($('selEng').value, 10);
+  b[0] = 1; b[1] = eng; b[2] = eng === 2 ? 2 : eng === 3 ? 3 : eng === 4 ? 4 : 1; b[3] = 0;
+  const name = ($('patchName').value || 'PATCH').slice(0, 11);
+  for (let i = 0; i < name.length; i++) b[4 + i] = name.charCodeAt(i) & 0x7F;
+
+  if (eng === 2) { // organ_params_t at offset 16
+    for (let i = 0; i < 9; i++) b[16 + i] = parseInt($(`db${i}`).value, 10);
+    b[25] = +$('orgClick').value; b[26] = $('orgPerc').checked ? 1 : 0; b[27] = $('orgPerc3').checked ? 1 : 0;
+    b[28] = 0; b[29] = 1; b[30] = +$('orgDrive').value;
+    b[31] = $('orgRotary').checked ? 1 : 0; b[32] = $('orgFast').checked ? 1 : 0;
+  } else if (eng === 4) { // va_params_t at offset 16
+    b[16] = +$('vaWave').value; b[17] = +$('vaDet').value; b[18] = 50; b[19] = +$('vaSub').value;
+    b[20] = +$('vaFtype').value; b[21] = +$('vaCut').value; b[22] = +$('vaRes').value; b[23] = +$('vaFenv').value;
+    b[24] = +$('vaAtt').value; b[25] = 35; b[26] = 85; b[27] = +$('vaRel').value;
+    b[28] = +$('vaAtt').value; b[29] = 40; b[30] = 60; b[31] = +$('vaRel').value;
+    b[32] = +$('vaGlide').value; b[33] = +$('vaPolyMode').value;
+  } else if (eng === 3) { // fm_patch_t at offset 16 (6 ops * 14 B + alg + fb + name + 9 ext B = 106 B)
+    for (let op = 0; op < 6; op++) {
+      const o = 16 + op * 14;
+      const st = fmOpsState[op];
+      b[o+0] = st.r[0]; b[o+1] = st.r[1]; b[o+2] = st.r[2]; b[o+3] = st.r[3];
+      b[o+4] = st.l[0]; b[o+5] = st.l[1]; b[o+6] = st.l[2]; b[o+7] = st.l[3];
+      b[o+8] = +$(`fmLvl${op}`).value; b[o+9] = +$(`fmCrs${op}`).value;
+      b[o+10] = st.fine; b[o+11] = st.det & 0xFF; b[o+12] = st.fixed ? 1 : 0; b[o+13] = st.vel;
+    }
+    b[16 + 84] = +$('fmAlg').value;
+    b[16 + 85] = +$('fmFb').value;
+    for (let i = 0; i < Math.min(10, name.length); i++) b[16 + 86 + i] = name.charCodeAt(i) & 0x7F;
+    b[16 + 97]  = +$('fmLfoSpd').value;
+    b[16 + 98]  = +$('fmLfoPmd').value;
+    b[16 + 99]  = +$('fmLfoAmd').value;
+    b[16 + 100] = +$('fmLfoW').value;
+    b[16 + 101] = $('fmKeySync').checked ? 1 : 0;
+    b[16 + 102] = +$('fmSpread').value;
+    b[16 + 103] = +$('fmBright').value;
+    b[16 + 104] = +$('fmAtk').value;
+    b[16 + 105] = +$('fmRel').value;
+  }
+
+  // stage_fx_params_t (24 bytes at offset 124..147)
+  b[124] = +$('fxChMix').value; b[125] = +$('fxChRate').value; b[126] = +$('fxChDepth').value;
+  b[127] = +$('fxDlMix').value; b[128] = +$('fxDlTime').value; b[129] = +$('fxDlFb').value;
+  b[130] = +$('fxRvMix').value; b[131] = +$('fxRvSize').value; b[132] = +$('fxRvDamp').value;
+  b[133] = +$('fxModType').value; b[134] = +$('fxModDepth').value; b[135] = +$('fxModRate').value; b[136] = +$('fxModFb').value;
+  for (let i = 0; i < 4; i++) {
+    b[137 + i] = (+$(`eqG${i}`).value) & 0xFF; // int8 two's complement
+    b[141 + i] = +$(`eqF${i}`).value;
+  }
+  b[145] = $('fxLimiter').checked ? 1 : 0;
+  b[146] = $('fxDlPingPong').checked ? 1 : 0;
+  return b;
+}
+
+function buildVaExtBytes() {
+  const b = new Uint8Array(17);
+  b[0] = +$('vaLfoR').value; b[1] = +$('vaLfoD').value; b[2] = +$('vaPmod').value; b[3] = +$('vaSpr').value;
+  b[4] = +$('vaXmod').value; b[5] = +$('vaDwgs').value; b[6] = +$('vaLfoW').value; b[7] = 24;
+  b[8] = +$('vaO2W').value;  b[9] = (+$('vaO2S').value) & 0xFF; b[10] = +$('vaO2D').value; b[11] = +$('vaO2L').value;
+  b[12] = +$('vaO3W').value; b[13] = (+$('vaO3S').value) & 0xFF; b[14] = +$('vaO3D').value; b[15] = +$('vaO3L').value;
+  b[16] = +$('vaO1L').value;
+  return b;
+}
+
+function sendSysEx(cmd, slot, payload = []) {
+  if (!midiOut) { log('Erro: nenhum dispositivo MIDI conectado.'); return; }
+  const frame = [0xF0, MFR, DEV, cmd];
+  if (slot !== null && slot !== undefined) frame.push(slot & 0x7F);
+  for (let i = 0; i < payload.length; i++) frame.push(payload[i] & 0x7F);
+  frame.push(0xF7);
+  midiOut.send(frame);
+  log(`TX SysEx cmd=0x${cmd.toString(16)} (${frame.length} B)`);
+}
+
+function onMidiMsg(ev) {
+  const d = ev.data;
+  if (d[0] !== 0xF0 || d[1] !== MFR || d[2] !== DEV) return;
+  const cmd = d[3];
+  if (cmd === 0x81) {
+    const fwName = d.length >= 22 ? String.fromCharCode(...d.slice(9, 21)).trim() : 'Master Stage';
+    $('stConn').textContent = `${fwName} v${d[4]}.${d[5]}`; $('stConn').className = 'pill ok';
+    $('stSD').textContent = d[6] ? 'SD: FAT32 OK' : 'SD: OFF (Flash)'; $('stSD').className = d[6] ? 'pill ok' : 'pill warn';
+    $('stBLE').textContent = d[7] ? 'BLE: ON' : 'BLE: OFF'; $('stBLE').className = d[7] ? 'pill ok' : 'pill';
+    log(`PING OK: ${fwName} v${d[4]}.${d[5]} | SD=${d[6] ? 'ON' : 'OFF'} | BLE=${d[7]} | Eng=${d[8]}`);
+  } else if (cmd === 0x90) {
+    const engNames = ['---','PCM Piano','Órgão Tonewheel','FM 6-Op','VA / Supersaw'];
+    log(`RX ACK: Slot ${d[4]+1} alterado ao vivo -> ${engNames[d[5]] || d[5]}`);
+  } else if (cmd === 0x91) {
+    log(`RX ACK: User Patch #${d[4]+1} salvo na Flash (FL_DATA)`);
+  } else if (cmd === 0xA0) {
+    log(`RX ACK: Voz DX7 aplicada (${d[4] === 0x7F ? 'Ao Vivo' : 'User #' + (d[4]+1)})`);
+  } else if (cmd === 0xC0) {
+    log(`RX ACK: FM Drum Peça #${d[4]+1} atualizada ao vivo`);
+  } else if (cmd === 0xC1) {
+    log(`RX ACK: FM Drum Kit salvo/configurado (flags=${d[4]})`);
+  } else if (cmd === 0x92) {
+    const slot = d[4], raw = unpackNibbles(d.slice(5, d.length - 1), 148);
+    const nm = String.fromCharCode(...raw.slice(4, 15)).replace(/\0.*/, '') || `USER ${slot+1}`;
+    if (slot < 16) { userCache[slot] = { name: nm, bytes: raw }; renderUserGrid(); }
+    log(`RX User Patch #${slot+1}: "${nm}" (FX/EQ carregados)`);
+  } else if (cmd === 0xB1) {
+    const slot = d[4], raw = unpackNibbles(d.slice(5, d.length - 1), 24);
+    const nm = String.fromCharCode(...raw.slice(12, 23)).replace(/\0.*/, '') || `PAD ${slot+1}`;
+    if (slot < 16) { setlistCache[slot] = { name: nm, cat: raw[1], mode: raw[2], split: raw[3] }; renderSetlistGrid(); }
+    log(`RX Setlist #${slot+1}: "${nm}"`);
+  } else if (cmd === 0xC2) {
+    const piece = d[4], raw = unpackNibbles(d.slice(5, d.length - 1), 24);
+    if (piece < 16) {
+      const pan = raw[6] > 127 ? raw[6] - 256 : raw[6];
+      const nm = String.fromCharCode(...raw.slice(12, 23)).replace(/\0.*/, '') || `DRUM ${piece+1}`;
+      drumKit[piece] = {
+        pitch: raw[0], sweep: raw[1], decay: raw[2], mod: raw[3], noise: raw[4], vol: raw[5],
+        pan, choke: raw[7], rn: raw[8] || 1, rd: raw[9] || 1, mode: raw[10], name: nm
+      };
+      selectedDrum = piece;
+      loadDrumUI(piece); renderDrumGrid();
+      log(`RX FM Drum #${piece+1}: "${nm}"`);
+    }
+  }
+}
+
+let midiConnecting = false;
+
+function refreshPorts() {
+  if (!midiAccess) return;
+  const prevOut = $('midiOut').value, prevIn = $('midiIn').value;
+  $('midiOut').innerHTML = ''; $('midiIn').innerHTML = '';
+  for (const out of midiAccess.outputs.values()) {
+    $('midiOut').add(new Option(out.name, out.id));
+    if (/master|erik|smk|m-vave/i.test(out.name)) $('midiOut').value = out.id;
+  }
+  for (const inp of midiAccess.inputs.values()) {
+    $('midiIn').add(new Option(inp.name, inp.id));
+    if (/master|erik|smk|m-vave/i.test(inp.name)) $('midiIn').value = inp.id;
+  }
+  if (prevOut && midiAccess.outputs.has(prevOut)) $('midiOut').value = prevOut;
+  if (prevIn && midiAccess.inputs.has(prevIn)) $('midiIn').value = prevIn;
+}
+
+async function connectMIDI() {
+  if (midiConnecting) return;
+  if (!navigator.requestMIDIAccess) { log('Web MIDI API não suportada neste navegador (use Chrome/Edge).'); return; }
+  midiConnecting = true;
+  try {
+    if (!midiAccess) {
+      midiAccess = await navigator.requestMIDIAccess({ sysex: true });
+      midiAccess.onstatechange = () => { refreshPorts(); };
+    }
+    refreshPorts();
+    await bindPorts();
+    if (midiOut) {
+      setTimeout(() => sendSysEx(CMD.PING, null), 120);
+    } else {
+      log('Nenhuma porta MIDI encontrada. Verifique o cabo USB ou feche o M-Flasher/DAW.');
+    }
+  } catch (err) {
+    log(`Erro Web MIDI: ${err.message}. (Dica: feche o M-Flasher se aberto e permita acesso SysEx uma vez.)`);
+  } finally {
+    midiConnecting = false;
+  }
+}
+
+async function bindPorts() {
+  if (!midiAccess) return;
+  if (midiIn) midiIn.onmidimessage = null;
+  midiOut = midiAccess.outputs.get($('midiOut').value) || null;
+  midiIn = midiAccess.inputs.get($('midiIn').value) || null;
+  try {
+    if (midiIn) {
+      await midiIn.open();
+      midiIn.onmidimessage = onMidiMsg;
+    }
+    if (midiOut) await midiOut.open();
+  } catch (err) {
+    log(`Falha ao abrir porta MIDI (feche o M-Flasher/DAW que esteja usando a porta): ${err.message}`);
+  }
+  $('stConn').textContent = midiOut ? 'Conectado' : 'Desconectado';
+  $('stConn').className = midiOut ? 'pill ok' : 'pill';
+}
+
+const fmOpsState = Array.from({length: 6}, (_, i) => ({
+  r: [96, 45, 25, 58], l: [99, i % 2 === 0 ? 80 : 45, 0, 0],
+  fine: 0, det: 0, fixed: false, vel: i % 2 === 0 ? 2 : 5
+}));
+
+// DX7 32 algorithms: [outMask, fbOp (0..5), desc]
+const FM_ALG_INFO = [
+  [0x05,5,'[2→1] + [6→5→4→3]'], [0x05,1,'[2→1] + [6→5→4→3]'], [0x09,5,'[3→2→1] + [6→5→4]'], [0x09,5,'[3→2→1] + [6→5→4]'],
+  [0x15,5,'[2→1] + [4→3] + [6→5]'], [0x15,5,'[2→1] + [4→3] + [6→5]'], [0x05,5,'[2→1] + [4+(6→5)→3]'], [0x05,3,'[2→1] + [4+(6→5)→3]'],
+  [0x05,1,'[2→1] + [4+(6→5)→3]'], [0x09,2,'[3→2→1] + [5+6→4]'], [0x09,5,'[3→2→1] + [5+6→4]'], [0x05,1,'[2→1] + [4+5+6→3]'],
+  [0x05,5,'[2→1] + [4+5+6→3]'], [0x05,5,'[2→1] + [(5+6→4)→3]'], [0x05,1,'[2→1] + [(5+6→4)→3]'], [0x01,5,'[(2)+(4→3)+(6→5)→1]'],
+  [0x01,1,'[(2)+(4→3)+(6→5)→1]'], [0x01,2,'[(2)+(3)+(6→5→4)→1]'], [0x19,5,'[3→2→1] + [6→(4+5)]'], [0x0B,2,'[3→(1+2)] + [5+6→4]'],
+  [0x1B,2,'[3→(1+2)] + [6→(4+5)]'], [0x1D,5,'[2→1] + [6→(3+4+5)]'], [0x1D,5,'[1] + [3→2] + [6→(4+5)]'], [0x1F,5,'[1] + [2] + [6→(3+4+5)]'],
+  [0x1F,5,'[1..3] + [6→(4+5)]'], [0x0B,5,'[1] + [3→2] + [5+6→4]'], [0x0B,2,'[1] + [3→2] + [5+6→4]'], [0x25,4,'[2→1] + [5→4→3] + [6]'],
+  [0x17,5,'[1] + [2] + [4→3] + [6→5]'], [0x27,4,'[1] + [2] + [5→4→3] + [6]'], [0x1F,5,'[1..4] + [6→5]'], [0x3F,5,'[1+2+3+4+5+6] Aditivo']
+];
+
+function renderFmAlgDiagram() {
+  const alg = +$('fmAlg').value;
+  const info = FM_ALG_INFO[alg] || FM_ALG_INFO[4];
+  const mask = info[0], fbOp = info[1];
+  const badges = Array.from({length: 6}, (_, i) => {
+    const isCar = !!(mask & (1 << i));
+    const isFb = i === fbOp;
+    const bg = isCar ? 'var(--cyan)' : 'var(--card)';
+    const fg = isCar ? 'var(--bg)' : 'var(--text)';
+    const bd = isFb ? '1px solid var(--mint)' : '1px solid var(--border)';
+    return `<span style="display:inline-flex;align-items:center;justify-content:center;width:22px;height:20px;border-radius:4px;background:${bg};color:${fg};border:${bd};font-weight:700;font-size:10px;">${i+1}${isFb?'↺':''}</span>`;
+  }).join('');
+  $('fmAlgDiagram').innerHTML = `<div><strong style="color:var(--text)">ALG ${alg+1}</strong> · ${info[2]}</div><div style="display:flex;gap:3px;">${badges}</div>`;
+}
+
+function loadFmOpDetail() {
+  const op = +$('fmOpSel').value;
+  const st = fmOpsState[op];
+  $('fmOpDetTitle').textContent = `OP ${op+1} · Fine / Detune / Envelope`;
+  $('fmOpFine').value = st.fine; $('fmOpFineV').textContent = st.fine;
+  $('fmOpDet').value = st.det;   $('fmOpDetV').textContent = st.det;
+  $('fmOpVel').value = st.vel;   $('fmOpVelV').textContent = st.vel;
+  $('fmOpFixed').checked = !!st.fixed;
+  for (let i = 0; i < 4; i++) {
+    $(`fmR${i}`).value = st.r[i]; $(`fmR${i}V`).textContent = st.r[i];
+    $(`fmL${i}`).value = st.l[i]; $(`fmL${i}V`).textContent = st.l[i];
+  }
+}
+
+// Build dynamic UI controls
+function initUI() {
+  // Tabs
+  document.querySelectorAll('.tab').forEach(btn => btn.onclick = () => {
+    document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.pane').forEach(p => p.classList.remove('active'));
+    btn.classList.add('active'); $(`pane-${btn.dataset.tab}`).classList.add('active');
+  });
+
+  // Bidirectional sync between OSC sliders and VA Oscillator Mixer
+  [['vaSub','vaSubMix'],['vaO2L','vaO2LMix'],['vaO3L','vaO3LMix']].forEach(([a, b]) => {
+    $(a).addEventListener('input', () => { $(b).value = $(a).value; $(b + 'V').textContent = $(a).value; });
+    $(b).addEventListener('input', () => { $(a).value = $(b).value; $(a + 'V').textContent = $(b).value; });
+  });
+
+  // 9 Drawbars
+  const dbVals = [8,8,8,0,0,0,0,0,0];
+  $('drawbarBox').innerHTML = DB_LBL.map((l, i) => `
+    <div class="db-col">
+      <span class="val" id="dbV${i}">${dbVals[i]}</span>
+      <input type="range" id="db${i}" min="0" max="8" value="${dbVals[i]}" oninput="$('dbV${i}').textContent=this.value">
+      <small style="color:var(--dim)">${l}</small>
+    </div>`).join('');
+
+  // 6 FM Operators quick level/ratio + detailed op selector
+  $('fmOpsBox').innerHTML = Array.from({length: 6}, (_, i) => `
+    <div class="row">
+      <label>OP ${i+1} Lvl / Ratio</label>
+      <input type="range" id="fmLvl${i}" min="0" max="99" value="${i%2===0?95:68}" oninput="$('fmLvlV${i}').textContent=this.value">
+      <span class="val" id="fmLvlV${i}">${i%2===0?95:68}</span>
+      <input type="range" id="fmCrs${i}" min="0" max="31" value="${i===3?14:1}" style="max-width:75px" oninput="$('fmCrsV${i}').textContent=this.value">
+      <span class="val" id="fmCrsV${i}">${i===3?14:1}</span>
+    </div>`).join('');
+  renderFmAlgDiagram();
+  loadFmOpDetail();
+  $('fmAlg').addEventListener('input', renderFmAlgDiagram);
+  $('fmOpSel').onchange = loadFmOpDetail;
+  const bindOpProp = (id, fn) => $(id).addEventListener('input', () => { fn(fmOpsState[+$('fmOpSel').value]); });
+  bindOpProp('fmOpFine', st => st.fine = +$('fmOpFine').value);
+  bindOpProp('fmOpDet',  st => st.det  = +$('fmOpDet').value);
+  bindOpProp('fmOpVel',  st => st.vel  = +$('fmOpVel').value);
+  $('fmOpFixed').onchange = () => { fmOpsState[+$('fmOpSel').value].fixed = $('fmOpFixed').checked; };
+  for (let i = 0; i < 4; i++) {
+    bindOpProp(`fmR${i}`, st => st.r[i] = +$(`fmR${i}`).value);
+    bindOpProp(`fmL${i}`, st => st.l[i] = +$(`fmL${i}`).value);
+  }
+
+  // Sync range value readouts
+  document.querySelectorAll('input[type="range"]').forEach(el => {
+    const v = $(el.id + 'V');
+    if (v) el.addEventListener('input', () => { v.textContent = el.id === 'fmAlg' ? (+el.value + 1) : el.value; });
+  });
+  $('splitNote').oninput = () => { const n = +$('splitNote').value; $('splitNoteVal').textContent = NOTES[n%12] + (Math.floor(n/12)-1); };
+
+  for (let i = 0; i < 16; i++) $('syxDestSlot').add(new Option(`User Patch ${i+1}`, i));
+  renderUserGrid(); renderSetlistGrid(); renderDrumGrid(); loadDrumUI(0);
+
+  // FM Drum Kit events
+  const syncDrumFromUI = () => {
+    const d = drumKit[selectedDrum];
+    d.name  = ($('drName').value || `DRUM ${selectedDrum+1}`).slice(0, 11);
+    d.mode  = +$('drMode').value; d.choke = +$('drChoke').value;
+    d.pitch = +$('drPitch').value; d.sweep = +$('drSweep').value;
+    d.decay = +$('drDecay').value; d.mod = +$('drMod').value;
+    d.noise = +$('drNoise').value; d.vol = +$('drVol').value; d.pan = +$('drPan').value;
+    $('drPadTitle').textContent = `PAD ${selectedDrum+1} · ${d.name}`;
+    renderDrumGrid();
+  };
+  ['drName','drMode','drChoke','drPitch','drSweep','drDecay','drMod','drNoise','drVol','drPan'].forEach(id => {
+    $(id).addEventListener('change', syncDrumFromUI);
+  });
+  $('btnDrSend').onclick = () => { syncDrumFromUI(); sendSysEx(CMD.DR_SET, selectedDrum, packNibbles(packDrumPiece(drumKit[selectedDrum]))); };
+  $('btnDrRead').onclick = () => sendSysEx(CMD.DR_GET, selectedDrum);
+  $('btnDrSave').onclick = () => { syncDrumFromUI(); sendSysEx(CMD.DR_SET, selectedDrum, packNibbles(packDrumPiece(drumKit[selectedDrum]))); sendSysEx(CMD.DR_SAVE, 0); };
+  $('btnDrReset').onclick = () => { drumKit = FACTORY_DRUMS.map(d => ({ ...d })); loadDrumUI(selectedDrum); renderDrumGrid(); sendSysEx(CMD.DR_SAVE, 1); };
+  $('drSource').onchange = () => sendSysEx(CMD.DR_SAVE, +$('drSource').value);
+  $('btnDrExport').onclick = () => {
+    const blob = new Blob([JSON.stringify({ drumKit }, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'smk37_fmdrum_kit.json'; a.click();
+  };
+  $('btnDrImport').onclick = () => $('drJsonFile').click();
+  $('drJsonFile').onchange = async e => {
+    const obj = JSON.parse(await e.target.files[0].text());
+    if (Array.isArray(obj.drumKit) && obj.drumKit.length === 16) {
+      drumKit = obj.drumKit; loadDrumUI(selectedDrum); renderDrumGrid(); log('FM Drum Kit JSON importado.');
+    }
+  };
+
+  // Events
+  $('btnConnect').onclick = connectMIDI;
+  $('midiOut').onchange = bindPorts; $('midiIn').onchange = bindPorts;
+  $('btnPing').onclick = () => sendSysEx(CMD.PING, null);
+  $('btnSendLive').onclick = () => {
+    sendSysEx(CMD.SET_LIVE, 0, packNibbles(buildUserPatchBytes()));
+    if (+$('selEng').value === 4) sendSysEx(CMD.VA_EXT, 0, packNibbles(buildVaExtBytes()));
+  };
+  $('btnSendFX').onclick = () => sendSysEx(CMD.SET_LIVE, 0, packNibbles(buildUserPatchBytes()));
+  $('btnUserRead').onclick = () => sendSysEx(CMD.GET_USER, selectedUser);
+  $('btnUserSave').onclick = () => {
+    const raw = buildUserPatchBytes();
+    userCache[selectedUser] = { name: $('patchName').value || `USER ${selectedUser+1}`, bytes: raw };
+    renderUserGrid();
+    sendSysEx(CMD.SAVE_USER, selectedUser, packNibbles(raw));
+  };
+  $('btnSlRead').onclick = () => sendSysEx(CMD.SL_GET, selectedSetlist);
+  $('btnSlSave').onclick = () => {
+    const s = new Uint8Array(24);
+    s[0] = 1; s[1] = +$('slCat').value; s[2] = +$('slMode').value; s[3] = +$('splitNote').value;
+    s[4] = +$('selEng').value; s[5] = 0; s[6] = 105; s[7] = 0; s[8] = 0; s[9] = 90; s[10] = 0xFF; s[11] = 0;
+    const nm = ($('slName').value || `PAD ${selectedSetlist+1}`).slice(0, 11);
+    for (let i = 0; i < nm.length; i++) s[12 + i] = nm.charCodeAt(i) & 0x7F;
+    setlistCache[selectedSetlist] = { name: nm, cat: s[1], mode: s[2], split: s[3] };
+    renderSetlistGrid();
+    sendSysEx(CMD.SL_SET, selectedSetlist, packNibbles(s));
+  };
+
+  // JSON Backup
+  $('btnExportJSON').onclick = () => {
+    const blob = new Blob([JSON.stringify({ userCache, setlistCache }, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'smk37_backup.json'; a.click();
+  };
+  $('btnImportJSON').onclick = () => $('jsonFile').click();
+  $('jsonFile').onchange = async e => {
+    const txt = await e.target.files[0].text();
+    const obj = JSON.parse(txt);
+    if (obj.userCache) userCache = obj.userCache;
+    if (obj.setlistCache) setlistCache = obj.setlistCache;
+    renderUserGrid(); renderSetlistGrid(); log('Backup JSON importado.');
+  };
+
+  // DX7 .syx drag & drop
+  const dz = $('syxDrop');
+  dz.onclick = () => $('syxFile').click();
+  dz.ondragover = e => { e.preventDefault(); dz.style.background = 'rgba(59,130,246,0.20)'; };
+  dz.ondragleave = () => { dz.style.background = 'rgba(59,130,246,0.08)'; };
+  dz.ondrop = e => { e.preventDefault(); dz.style.background = 'rgba(59,130,246,0.08)'; if (e.dataTransfer.files[0]) parseSyxFile(e.dataTransfer.files[0]); };
+  $('syxFile').onchange = e => { if (e.target.files[0]) parseSyxFile(e.target.files[0]); };
+}
+
+async function parseSyxFile(file) {
+  const buf = new Uint8Array(await file.arrayBuffer());
+  loadedSyxVoices = [];
+  if (buf.length === 4104 && buf[0] === 0xF0 && buf[1] === 0x43) {
+    for (let i = 0; i < 32; i++) {
+      const v = buf.slice(6 + i * 128, 6 + (i + 1) * 128);
+      const nm = String.fromCharCode(...v.slice(118, 128)).trim() || `VOICE ${i+1}`;
+      loadedSyxVoices.push({ name: nm, data: v });
+    }
+  } else if (buf.length === 163 && buf[0] === 0xF0 && buf[1] === 0x43) {
+    const v = buf.slice(6, 161);
+    const nm = String.fromCharCode(...v.slice(145, 155)).trim() || 'DX7 VOICE';
+    loadedSyxVoices.push({ name: nm, data: v });
+  } else if (buf.length === 128 || buf.length === 155) {
+    loadedSyxVoices.push({ name: file.name.slice(0, 10), data: buf });
+  } else {
+    log(`Arquivo .syx não reconhecido (${buf.length} bytes).`); return;
+  }
+  $('syxList').innerHTML = loadedSyxVoices.map((v, i) => `
+    <div class="syx-item">
+      <span>${i+1}. <b>${v.name}</b></span>
+      <span>
+        <button onclick="auditionDX7(${i})">Tocar</button>
+        <button class="primary" onclick="saveDX7(${i})">Salvar</button>
+      </span>
+    </div>`).join('');
+  log(`Carregado ${file.name}: ${loadedSyxVoices.length} voz(es) DX7 pronta(s).`);
+}
+window.auditionDX7 = i => sendSysEx(CMD.DX7_LOAD, 0x7F, Array.from(loadedSyxVoices[i].data));
+window.saveDX7 = i => sendSysEx(CMD.DX7_LOAD, +$('syxDestSlot').value, Array.from(loadedSyxVoices[i].data));
+
+function renderUserGrid() {
+  $('userGrid').innerHTML = userCache.map((u, i) => `
+    <button class="pad-btn ${i===selectedUser?'selected':''}" onclick="selectedUser=${i};renderUserGrid();">
+      U${i+1}<br><small style="color:var(--gold-hi)">${u.name}</small>
+    </button>`).join('');
+}
+function renderSetlistGrid() {
+  $('setlistGrid').innerHTML = setlistCache.map((s, i) => `
+    <button class="pad-btn ${i===selectedSetlist?'selected':''}" style="border-color:${CAT_HEX[s.cat]||'#444'}"
+      onclick="selectedSetlist=${i};$('slName').value=setlistCache[${i}].name;$('slCat').value=setlistCache[${i}].cat;$('slMode').value=setlistCache[${i}].mode;renderSetlistGrid();">
+      P${i+1}<br><small>${s.name}</small>
+    </button>`).join('');
+}
+
+function packDrumPiece(d) {
+  const b = new Uint8Array(24);
+  b[0] = d.pitch & 0x7F; b[1] = d.sweep & 0xFF; b[2] = d.decay & 0xFF; b[3] = d.mod & 0xFF;
+  b[4] = d.noise & 0xFF; b[5] = d.vol & 0x7F; b[6] = (d.pan < 0 ? 256 + d.pan : d.pan) & 0xFF;
+  b[7] = d.choke & 0xFF; b[8] = (d.rn || 1) & 0xFF; b[9] = (d.rd || 1) & 0xFF; b[10] = d.mode & 0xFF; b[11] = 0;
+  const nm = (d.name || 'DRUM').slice(0, 11);
+  for (let i = 0; i < nm.length; i++) b[12 + i] = nm.charCodeAt(i) & 0x7F;
+  return b;
+}
+function loadDrumUI(i) {
+  const d = drumKit[i];
+  $('drPadTitle').textContent = `PAD ${i+1} · ${d.name}`;
+  $('drName').value = d.name; $('drMode').value = d.mode; $('drChoke').value = d.choke;
+  $('drPitch').value = d.pitch; $('drPitchV').textContent = d.pitch;
+  $('drSweep').value = d.sweep; $('drSweepV').textContent = d.sweep;
+  $('drDecay').value = d.decay; $('drDecayV').textContent = d.decay;
+  $('drMod').value = d.mod;     $('drModV').textContent = d.mod;
+  $('drNoise').value = d.noise; $('drNoiseV').textContent = d.noise;
+  $('drVol').value = d.vol;     $('drVolV').textContent = d.vol;
+  $('drPan').value = d.pan;     $('drPanV').textContent = d.pan;
+}
+window.selectDrum = i => {
+  selectedDrum = i; loadDrumUI(i); renderDrumGrid();
+  if (midiOut) sendSysEx(CMD.DR_SET, i, packNibbles(packDrumPiece(drumKit[i])));
+};
+function renderDrumGrid() {
+  $('drumGrid').innerHTML = drumKit.map((d, i) => `
+    <button class="pad-btn ${i===selectedDrum?'selected':''}" style="border-color:var(--gold)" onclick="selectDrum(${i})">
+      D${i+1}<br><small style="color:var(--gold-hi)">${d.name}</small>
+    </button>`).join('');
+}
+
+initUI();
+</script>
+</body>
+</html>

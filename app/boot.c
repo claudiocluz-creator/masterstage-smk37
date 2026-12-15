@@ -283,7 +283,7 @@ static void paint(float presence, int reflection)
                 continue;
             aa = a * 0.34f * f * f;
             for (x = mbox.x0; x < mbox.x1; x++) {
-                int m = MASK[y * SW + x];
+                int m = mask_at(x, y);
                 if (m)
                     blend(x, y, it->col, (int)(m * aa * 256 / 255));
             }
@@ -446,11 +446,19 @@ static void boot_frame(float lid_deg, float presence, float glint, float title, 
         gold_polyline(lidl, NBENT, 0.75f * presence * (lid_deg / 15 < 1 ? lid_deg / 15 : 1), -1);
     if (title > 0) {
         float t = title > 1 ? 1 : title;
+#if BOARD_SMK37
+        text_glow(120, 158, &F_TITLE22, "MASTER STAGE", IVORY, 2, 'c', t, 0.15f * t);
+#else
         text_glow(121, 152, &F_TITLE34, "ERIK37", IVORY, 4, 'c', t, 0.15f * t);
+#endif
         hairline(46, 194, 196, GOLD, 0.9f * t, 1);
     }
     if (byline > 0)
+#if BOARD_SMK37
+        text(120, 206, &F_ITAL12, "Master Stage", IVORY_DIM, 0, 'c', byline > 1 ? 1 : byline);
+#else
         text(120, 206, &F_ITAL12, "by genkigenki", IVORY_DIM, 0, 'c', byline > 1 ? 1 : byline);
+#endif
 }
 
 /* the animation (design/make_design.py anim_boot): 54 frames of 66 ms */

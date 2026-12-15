@@ -78,7 +78,11 @@ void erkm_start(erkm_voice *m, const erkm_bank *b, int key, int l0, int l1, int 
         m->d1[n] = p->d1;
         m->d2[n] = p->d2;
         m->knee[n] = p->knee;
+#ifndef PLAT_HOST
+        m->depth[n] = p->depth >> 2;                  /* tame excessive partial beating */
+#else
         m->depth[n] = p->depth;
+#endif
         m->bc[n] = 0;                                 /* the beat starts at its mean (1), not its crest */
         m->bs[n] = 1 << 30;
         rot(p->beat, &m->rc[n], &m->rs[n]);

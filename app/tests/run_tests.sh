@@ -24,12 +24,17 @@ run() {
     fi
 }
 run engine sh -c "$CC -O2 -Wall -o $OUT/engine_test app/tests/engine_test.c app/dsp/erk.c -lm && $OUT/engine_test app/assets/erik37.bank $OUT"
-run cpu-budget "$PY" app/tests/target_budget.py $B/erik37.dis --report $OUT/cpu_budget.json
+run sd-mock sh -c "$CC -O2 -Wall -DSD_HOST_TEST=1 -o $OUT/sd_mock_test app/tests/sd_mock_test.c app/sd/sd_spi.c app/sd/sd_fat32.c app/sd/sd_loader.c && $OUT/sd_mock_test"
+run stage3 sh -c "$CC -O2 -Wall -DSTAGE_HOST_TEST=1 -o $OUT/stage3_test app/tests/stage3_test.c app/dsp/eng_organ.c app/dsp/eng_fm.c app/dsp/eng_va.c app/dsp/eng_ep.c app/dsp/stage_mix.c app/stage/stage_ctrl.c && $OUT/stage3_test"
+run stage4 sh -c "$CC -O2 -Wall -DSTAGE_HOST_TEST=1 -o $OUT/stage4_test app/tests/stage4_test.c app/seq/chord_detect.c app/seq/arranger.c app/seq/arp_seq.c app/stage/stage_setlist.c && $OUT/stage4_test"
+run stage5 sh -c "$CC -O2 -Wall -DSTAGE_HOST_TEST=1 -o $OUT/stage5_test app/tests/stage5_test.c app/dsp/eng_organ.c app/dsp/eng_fm.c app/dsp/eng_va.c app/dsp/eng_ep.c app/dsp/eng_fmdrum.c app/dsp/stage_mix.c app/dsp/stage_fx.c app/seq/chord_detect.c app/seq/arranger.c app/stage/stage_setlist.c app/stage/stage_user_patches.c && $OUT/stage5_test"
+run no-sd-hw sh -c "$CC -O2 -Wall -DSD_HOST_TEST=1 -DSTAGE_HOST_TEST=1 -o $OUT/no_sd_hw_test app/tests/no_sd_hw_test.c app/sd/sd_spi.c app/sd/sd_fat32.c app/sd/sd_loader.c app/dsp/eng_organ.c app/dsp/eng_fm.c app/dsp/eng_va.c app/dsp/eng_ep.c app/dsp/eng_fmdrum.c app/dsp/stage_mix.c app/dsp/stage_fx.c app/seq/chord_detect.c app/seq/arranger.c app/stage/stage_setlist.c app/stage/stage_user_patches.c && $OUT/no_sd_hw_test"
+run cpu-budget "$PY" app/tests/target_budget.py $B/masterstage.dis --report $OUT/cpu_budget.json
 run flash "$PY" app/tests/flash_test.py $B
 # the update loader (felucca-bsp's, the SMK-37 build) over the whole app area: a package as large as the slot, the
 # loader must write it up to 0x9CFFF (the FM-1's 0x93000 stopped a port's install part-way)
-run loader-range sh -c "$PY -c \"import os; open('$OUT/full.bin','wb').write(open('$B/erik37.bin','rb').read() + os.urandom(0x97400 - os.path.getsize('$B/erik37.bin')))\" && \
-    head -c 60000 $B/erik37.bin > $OUT/old.bin && \
+run loader-range sh -c "$PY -c \"import os; open('$OUT/full.bin','wb').write(open('$B/masterstage.bin','rb').read() + os.urandom(0x97400 - os.path.getsize('$B/masterstage.bin')))\" && \
+    head -c 60000 $B/masterstage.bin > $OUT/old.bin && \
     $PY base/tools/fm1pkg_make.py --board smk37 --product 'SMK-37 Pro_480103' $OUT/full.bin $B/loader/ota.bin $OUT/full.fwsc >/dev/null && \
     $PY base/tools/fm1pkg_make.py --board smk37 --product 'SMK-37 Pro_480103' $OUT/old.bin $B/loader/ota.bin $OUT/old.fwsc >/dev/null && \
     $CC -w -DBOARD_SMK37=1 -o $OUT/ldr_test base/tests/ldr_test.c && $OUT/ldr_test $OUT/old.fwsc $OUT/full.fwsc"
@@ -40,21 +45,21 @@ for m in pro elite mke; do
 done
 run smk-flash-map sh -c "$CC -O2 -w -DBOARD_SMK37=1 -Ibase/bsp/chip -Ibase/bsp/boards/smk37 -Ibase/include -o $OUT/smk_flash_test base/tests/smk_flash_test.c && $OUT/smk_flash_test"
 mkdir -p "$OUT/play" "$OUT/screens"
-run simulator $B/host/erik37-smk37_host app/tests/play.txt "$OUT/play"
-run screens-run $B/host/erik37-smk37_host app/tests/screens.txt "$OUT/screens"
+run simulator $B/host/masterstage-smk37_host app/tests/play.txt "$OUT/play"
+run screens-run $B/host/masterstage-smk37_host app/tests/screens.txt "$OUT/screens"
 run screens "$PY" app/tests/compare_shots.py "$OUT/screens"
 # the FM-1 build
 F=app/build
-if [ -f $F/erik37.fwsc ]; then
-    run fm1-package "$PY" app/tests/fm1_pkg_test.py $F/erik37.fwsc $F/erik37.bin "FM-1_480103"
-    run fm1-cpu-budget "$PY" app/tests/target_budget.py $F/erik37.dis --report $OUT/cpu_budget_fm1.json
+if [ -f $F/masterstage.fwsc ]; then
+    run fm1-package "$PY" app/tests/fm1_pkg_test.py $F/masterstage.fwsc $F/masterstage.bin "FM-1_480103"
+    run fm1-cpu-budget "$PY" app/tests/target_budget.py $F/masterstage.dis --report $OUT/cpu_budget_fm1.json
 else
     echo "  skip fm1-package (not built)"
 fi
-if [ -x $F/host/erik37_host ]; then
+if [ -x $F/host/masterstage_host ]; then
     mkdir -p "$OUT/play-fm1" "$OUT/screens-fm1"
-    run fm1-simulator $F/host/erik37_host app/tests/play-fm1.txt "$OUT/play-fm1"
-    run fm1-screens-run $F/host/erik37_host app/tests/screens-fm1.txt "$OUT/screens-fm1"
+    run fm1-simulator $F/host/masterstage_host app/tests/play-fm1.txt "$OUT/play-fm1"
+    run fm1-screens-run $F/host/masterstage_host app/tests/screens-fm1.txt "$OUT/screens-fm1"
     run fm1-screens "$PY" app/tests/compare_shots.py "$OUT/screens-fm1" --board fm1
 else
     echo "  skip fm1-simulator (not built)"

@@ -71,7 +71,7 @@ static const uint8_t profile_data[] = {
     0x00, 0x00,
 };
 
-#define ADV_INTERVAL_MIN     (160)              /* 0.625 ms units: 100 ms (the SDK demo: 500 ms) */
+#define ADV_INTERVAL_MIN     (640)              /* 0.625 ms units: 400 ms (reduces RF bursts vs 100 ms, pairs <0.5s) */
 #define ATT_LOCAL_MTU_SIZE   (64)
 #define ATT_SEND_CBUF_SIZE   (512 * (1 + BLE_MIDI_CENTRAL))   /* both links share it with the central */
 #define ATT_RAM_BUFSIZE      (ATT_CTRL_BLOCK_SIZE + ATT_LOCAL_MTU_SIZE + ATT_SEND_CBUF_SIZE)

@@ -477,7 +477,7 @@ extern void bt_ble_init(void);
 extern void lmp_set_sniff_disable(void);
 extern void bt_max_pwr_set(uint8_t pwr, uint8_t pg_pwr, uint8_t iq_pwr, uint8_t ble_pwr);
 #define BT_TX_POWER 8                             /* the SDK's default (classic, unused) */
-#define BLE_TX_POWER 11                           /* the top: -64 dBm at 6 where the stock firmware gives -39 */
+#define BLE_TX_POWER 6                            /* SDK default (user_cfg.c): avoids RF supply hiss in DAC/amp */
 extern void lib_make_ble_address(uint8_t *ble, uint8_t *edr);
 extern int le_controller_set_mac(void *addr);
 

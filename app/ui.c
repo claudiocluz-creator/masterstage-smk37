@@ -454,7 +454,7 @@ static void piano_icon(float cx, float by, float s, float lid)
     mask_fill(GOLD_DIM, 1.0f);
     for (y = y1 - 1; y > y0; y--)              /* the top edges lit: coverage minus the row above */
         for (x = x0; x < x1; x++) {
-            int e = (int)MASK[y * SW + x] - (int)MASK[(y - 1) * SW + x];
+            int e = (int)mask_at(x, y) - (int)mask_at(x, y - 1);
             if (e > 0)
                 addc(x, y, GOLD_HI, e * AF(0.6f) / 255);
         }
@@ -487,7 +487,7 @@ static void room_page(int room, float size, float amount, float width)
         nr = nr > 9 ? 9 : nr;
         for (y = top - 8; y < (int)floor_ - 1; y++)
             for (x = 10; x < 230; x++) {
-                int m = MASK[y * SW + x];
+                int m = mask_at(x, y);
                 float r, sum = 0;
                 if (!m)
                     continue;

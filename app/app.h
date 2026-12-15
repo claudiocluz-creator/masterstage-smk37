@@ -6,9 +6,9 @@
 #include <stdint.h>
 #include "plat.h"
 
-#define APP_NAME "ERIK37"
+#define APP_NAME "Master Stage"
 #define APP_SPLASH_RGB RGB(201, 164, 92)
-#define APP_TAGLINE "a grand piano"
+#define APP_TAGLINE "SMK-37 Pro Stage"
 #ifndef APP_VERSION
 #define APP_VERSION "1.3"                /* (tools/build.py --release passes its own) */
 #endif
@@ -21,10 +21,16 @@ void app_splash(void);
 void app_overload(void);
 #define APP_GAIN(m) ((m) * (m) >> 12)
 
-/* the store: the settings, the panel calibration (the platform's) and the user presets; the SMK-37 build puts them
- * in its own window (the stock VM, 0x9D000..0xAEFFF, by number: the numbers stay) */
-enum { OBJ_SETTINGS, OBJ_PANEL, OBJ_PRESETS, OBJ_NOBJ };
-#define APP_STORE_MAP {0xFC000u, 0xDC000u, 0xDE000u}
+/* the store: the settings, the panel calibration (the platform's), user presets, 16-pad setlists, BLE and 16 User Patches;
+ * the SMK-37 build puts them in its own window (FL_DATA, 0x9D000..0xAEFFF, by number: the numbers stay) */
+enum { OBJ_SETTINGS, OBJ_PANEL, OBJ_PRESETS, OBJ_SETLIST, OBJ_BLE, OBJ_USER_PATCHES, OBJ_FM_DRUMKIT, OBJ_NOBJ };
+#define APP_STORE_MAP {0xFC000u, 0xDC000u, 0xDE000u, 0xD8000u, 0xDA000u, 0xD6000u, 0xD4000u}
+#define APP_BLE_AT_BOOT (stage_ble_at_boot())
+int stage_ble_at_boot(void);
+#define APP_SYSEX
+int app_sysex(const uint8_t *p, uint32_t n);
+#define APP_TICK
+void app_tick(void);
 #if !BOARD_SMK37
 #define APP_TOUCH                        /* the FM-1's keys: velocity (lib/touch.h) */
 #endif

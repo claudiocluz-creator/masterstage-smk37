@@ -9,6 +9,9 @@
  * a write to its source buffer (lcd_sync), waits for it, so the main loop works
  * while the last strip of a frame goes out. */
 /* pins and SPI1: hal/fm1_lcd_hw.h */
+#if BOARD_SMK37
+#include "fm1_sd_hw.h"
+#endif
 #if BOARD_SMK37 && !defined(LCD_BAUD)
 #define LCD_BAUD 4u                /* the SMK-37: 12 MHz, the stock firmware's rate on its panel and wiring (the FM-1's
                                     * 60 MHz below is measured on the FM-1 only) */
@@ -126,6 +129,9 @@ static void lcd_init(void)
 {
     uint32_t r, x;
     fm1_lcd_hw_init();
+#if BOARD_SMK37
+    fm1_sd_early_spi_mode(60u);
+#endif
     lcd_spin(2000000u);
     for (r = 0; r < sizeof LCD_SEQ; r += 2u + LCD_SEQ[r + 1u]) {
         if (LCD_SEQ[r] == 0x00u) {                       /* pseudo command: wait */

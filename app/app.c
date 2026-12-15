@@ -7,7 +7,24 @@
  * boot.c are this app's. */
 #include "dsp/erk.h"
 #include "erk_bank_data.h"
+#if BOARD_SMK37
+#include "dsp/stage_mix.h"
+#include "dsp/stage_fx.h"
+#include "dsp/eng_fmdrum.h"
+#include "sd/sd_spi.c"
+#include "sd/sd_fat32.c"
+#include "sd/sd_loader.c"
+#include "stage/stage_ctrl.c"
+#include "seq/chord_detect.c"
+#include "seq/arranger.c"
+#include "seq/arp_seq.c"
+#include "stage/stage_setlist.c"
+#include "stage/stage_user_patches.c"
+#endif
 #include "draw.c"
+#if BOARD_SMK37
+#include "stage/stage_ui.c"
+#endif
 
 /* ---------------------------------------------------------------- settings */
 #define SET_MAGIC 0x334B5245u            /* "ERK3" (1.3: the pad layer) */
@@ -52,12 +69,21 @@ static void settings_defaults(void)
     set.amount = 38;
     set.width = 80;
     set.brill = 50;
+#ifndef PLAT_HOST
+    set.reso = 0;
+    set.reso_on = 0;
+#else
     set.reso = 50;
     set.reso_on = 1;
+#endif
     set.bpm = 96;
     set.pad = 1;
     set.octave = 0;
+#ifndef PLAT_HOST
+    set.relnoise = 0;
+#else
     set.relnoise = RELNOISE_DEF;
+#endif
     set.padlight = 3;
     set.flags = 0;                       /* only the pedal holds notes (the mod wheel not); the jack learnt */
     set.layer = 0;                       /* the pad layer off */
@@ -176,10 +202,17 @@ static void apply_settings(void)
     erk_set_pad(set.layer * set.layer * 32767 / 10000, lay_att_ms(set.lay_att), lay_rel_ms(set.lay_rel),
                 lay_tone_hz(set.lay_tone));
     erk_set_tone(set.tone, q15_of(set.brill), q15_of(set.una));
+#ifndef PLAT_HOST
+    erk_set_room(set.room, q15_of(set.size), 0);
+    erk_set_width(q15_of(set.width));
+    erk_set_resonance(set.reso_on ? set.reso * 2600 / 100 : 0);
+    erk_set_rel_level(0);
+#else
     erk_set_room(set.room, q15_of(set.size), set.amount * 20000 / 100);
     erk_set_width(q15_of(set.width));
     erk_set_resonance(set.reso_on ? set.reso * 2600 / 100 : 0);
     erk_set_rel_level(set.relnoise * REL_FULL / 100);
+#endif
 }
 
 static void changed(void)
@@ -227,6 +260,46 @@ static void midi_out(uint32_t st, uint32_t d1, uint32_t d2)
     plat_midi_send((st >> 4) | st << 8 | d1 << 16 | d2 << 24, TO_USB);
 }
 
+#ifndef SMK_NATIVE_STAGE
+#if BOARD_SMK37 && !defined(PLAT_HOST)
+#define SMK_NATIVE_STAGE 1
+#else
+#define SMK_NATIVE_STAGE 0
+#endif
+#endif
+
+static uint8_t stage_bend_semis = 2u;    /* 1..12 semitones Pitch Bend range (12 for Prayer Lead) */
+
+#if BOARD_SMK37
+static stage_mix_t stage_mix PLAT_POOL;
+static stage_fx_t stage_fx PLAT_POOL;
+static fmdrum_state_t stage_fmdrum PLAT_POOL;
+static stage_ctrl_t stage_ctrl;
+static arranger_t stage_arr PLAT_POOL;
+static arp_t stage_arp;
+static seq_lite_t stage_seq PLAT_POOL;
+static stage_setlist_store_t stage_setlist;
+static stage_user_patches_t stage_upatches PLAT_POOL;
+static uint8_t stage_preset_idx[6];      /* last preset chosen per engine (1..5) */
+static uint8_t stage_preset_b_idx[6];    /* last preset chosen per engine for Slot B */
+static uint8_t stage_pad_mode;           /* 0=Setlist RGB, 1=FM Drums (16pc), 2=Arranger */
+static uint8_t stage_edit_slot;          /* 0 = editing Slot A, 1 = editing Slot B (Layer/Split) */
+static uint8_t stage_fx_sub;             /* 0..6: Mix, Rotary, Chorus, Delay, Reverb, EQ 4B, Insert */
+static uint8_t stage_para_sub;           /* 0..2: engine parameter subpages */
+static uint8_t stage_split_learn;        /* 1 while SCALE held: next key sets split_note */
+static uint8_t stage_split_set;          /* 1 if a key set split_note during this SCALE hold */
+static uint8_t stage_chord_sig;          /* cached live chord signature for auto-redraw */
+static uint8_t stage_sys_sub;            /* 0 = System, 1 = Tuning, 2 = Shortcuts Help */
+#if SMK_NATIVE_STAGE
+static uint8_t stage_chord_pads;         /* 1 = CHORD button active (pads 0..7 select chord quality) */
+static uint32_t stage_para_at;           /* long-press timer for PARA (save FM drum kit) */
+static uint8_t stage_para_saved;
+#endif
+static uint8_t piano_bank_is_m1;         /* 0 = Salamander Grand, 1 = Korg M1 Piano (M1_BANK) */
+static uint8_t syx_ui_dirty;             /* set by app_sysex() to refresh screen & toast in input() */
+static void stage_select_piano_bank(int use_m1);
+#endif
+
 static void pedals_update(void)
 {
     int s = au.sus_pad, so = au.sost_pad || au.sost_midi, sf = au.soft_pad > au.soft_midi ? au.soft_pad : au.soft_midi;
@@ -241,6 +314,9 @@ static void pedals_update(void)
             midi_out(0xB0u, 64u, (uint32_t)s);
         au.sus_now = s;
         erk_sustain(s);
+#if BOARD_SMK37
+        stage_mix_sustain(&stage_mix, s);
+#endif
     }
     if (so != au.sost_now) {
         au.sost_now = so;
@@ -254,16 +330,23 @@ static void pedals_update(void)
     }
 }
 
-/* the pitch wheel (and MIDI pitch bend): +-2 semitones. 2^(x / 6) in Q16 by its series (x -1..1, within half a
- * cent). v of full: the bend */
-#define BEND_SEMIS 2
+/* the pitch wheel (and MIDI pitch bend): +/-stage_bend_semis (1..12 semitones, 2^(x) in Q16) */
 static void bend_set(int v, int full, int send)
 {
-    int32_t l, r;
+    int32_t l, l2, l3, l4, r;
+    int semis = (int)(stage_bend_semis < 1u ? 2u : stage_bend_semis > 12u ? 12u : stage_bend_semis);
+    int32_t scale_q16 = (45426 * semis) / 12; /* 65536 * ln(2) * semis / 12 */
     v = v < -full ? -full : v > full ? full : v;
-    l = (int32_t)v * (int32_t)(65536.0 * 0.6931472 * BEND_SEMIS / 12.0) / full;   /* x ln 2, Q16 */
-    r = 65536 + l + ((l * l) >> 17) + (((l * l) >> 16) * l) / 393216;
+    l  = ((int32_t)v * scale_q16) / full;
+    l2 = (l * l) >> 17;
+    l3 = ((l2 >> 1) * l) / 196608;
+    l4 = (((l2 >> 4) * (l2 >> 4)) / 6) >> 8;
+    r  = 65536 + l + l2 + l3 + l4;
+    if (r < 16384) r = 16384;
     erk_bend(v ? (int)r : 65536);
+#if BOARD_SMK37
+    stage_mix_bend(&stage_mix, (uint32_t)(v ? r : 65536));
+#endif
     au.bend = v * 127 / full;
     /* out over USB-MIDI as pitch bend, 14 bits: on a change of 2 steps or more (and at rest and the ends), so that
      * a wheel held off centre (its reading jitters) does not stream bends to the computer */
@@ -330,6 +413,74 @@ static void jack_poll(void)
 }
 #endif
 
+#if BOARD_SMK37
+static void stage_apply_piano_voicing(int idx)
+{
+    /* #01 Concert (Salamander), #02 Bright (Salamander pop EQ), #03 M1 Piano (dedicated M1_BANK!), #04 Felt (dark) */
+    static const int8_t EQ_VOICING[4][4] = {
+        {  1,  0,  1,  2 }, /* 0: Concert Grand (Salamander natural) */
+        { -3, -2,  5,  6 }, /* 1: Bright Stage / Pop (clean brilliance without boosting high noise floor) */
+        {  0,  1,  3,  4 }, /* 2: M1 Piano (real Korg M1 sample bank!) */
+        {  6,  2, -7,-11 }, /* 3: Felt / Warm Jazz (Salamander dark/velvety) */
+    };
+    static const uint8_t BRILL_V[4]  = { 58, 96, 82, 12 };
+    static const uint8_t CHORUS_V[4] = {  0,  0,  0,  0 };
+    static const uint8_t REV_V[4]    = { 10, 10, 10, 10 };
+    int j, v = idx < 0 ? 0 : idx > 3 ? 3 : idx;
+    stage_select_piano_bank(v == 2);
+    set.tone  = (uint8_t)v;
+    set.brill = BRILL_V[v];
+    set.amount = REV_V[v];
+    for (j = 0; j < 4; j++)
+        stage_fx.p.eq_gain[j] = EQ_VOICING[v][j];
+    stage_fx.p.chorus_mix = CHORUS_V[v];
+    stage_fx.p.reverb_mix = REV_V[v];
+    changed();
+}
+
+static void stage_reset_eq_flat(void)
+{
+    int j;
+    for (j = 0; j < 4; j++)
+        stage_fx.p.eq_gain[j] = 0;
+    stage_fx.p.chorus_mix = 0u;
+}
+
+static void stage_route_note_on(int note, int vel)
+{
+    if (stage_split_learn) {
+        stage_mix_set_mode(&stage_mix, PERF_SPLIT, (uint8_t)note);
+        if (stage_mix.slot[1].eng == ENG_NONE)
+            stage_mix_set_slot(&stage_mix, 1, ENG_VA, 0, 1);
+        stage_split_set = 1u;
+        syx_ui_dirty = 2u; /* trigger SPLIT AT toast in main loop */
+        return;
+    }
+    /* Live chord recognition on every played note (even with Arranger stopped) */
+    chord_key_on(&stage_arr.chord, note);
+    if (stage_seq.recording)
+        seq_lite_input_note(&stage_seq, note, vel);
+    if (!stage_ctrl_local_effective(&stage_ctrl))
+        return;
+    if (stage_mix.slot[0].eng == ENG_SAMPLER) {
+        erk_note_on(note, vel);
+        if (stage_mix.mode == PERF_LAYER || stage_mix.mode == PERF_SPLIT)
+            stage_mix_note_on(&stage_mix, note, vel);
+    } else {
+        stage_mix_note_on(&stage_mix, note, vel);
+    }
+}
+
+static void stage_route_note_off(int note)
+{
+    chord_key_off(&stage_arr.chord, note);
+    if (stage_mix.slot[0].eng == ENG_SAMPLER || erk_active() > 0)
+        erk_note_off(note);
+    if (stage_mix.slot[0].eng != ENG_SAMPLER || stage_mix_active_voices(&stage_mix) > 0)
+        stage_mix_note_off(&stage_mix, note);
+}
+#endif
+
 static void keybed_poll(void)
 {
 #if BOARD_SMK37
@@ -339,7 +490,7 @@ static void keybed_poll(void)
         uint64_t b = (uint64_t)1u << k;
         if ((off & b) || ((hits & b) && (au.held & b))) {   /* released (or struck again before we saw it go) */
             au.kb_note[au.key_note[k] >> 5] &= ~(1u << (au.key_note[k] & 31));
-            erk_note_off(au.key_note[k]);
+            stage_route_note_off(au.key_note[k]);
             midi_out(0x80u, au.key_note[k], 0u);
         }
         if (hits & b) {
@@ -348,13 +499,13 @@ static void keybed_poll(void)
                 continue;
             au.key_note[k] = (uint8_t)note;
             au.kb_note[note >> 5] |= 1u << (note & 31);
-            erk_note_on(note, v);
+            stage_route_note_on(note, v);
             midi_out(0x90u, (uint32_t)note, (uint32_t)v);
             au.last_vel = (uint32_t)v;
             au.notes++;
             if (!(now & b)) {                 /* a tap already over */
                 au.kb_note[note >> 5] &= ~(1u << (note & 31));
-                erk_note_off(note);
+                stage_route_note_off(note);
                 midi_out(0x80u, (uint32_t)note, 0u);
             }
         }
@@ -364,6 +515,8 @@ static void keybed_poll(void)
     {
         int32_t pw, mw;
         if (plat_wheels(&pw, &mw)) {
+            if (stage_mix.slot[0].eng == ENG_ORGAN)
+                organ_set_rotary_mod(&stage_mix.slot[0].u.organ, (int)mw);
             au.sus_wheel = (set.flags & SF_WHEEL) ? wheel_sustain(mw) : 0;   /* (off by default: a wheel left up
                                                                                * held every note) */
             bend_set(pw < -PITCH_DEAD ? (int)pw + PITCH_DEAD : pw > PITCH_DEAD ? (int)pw - PITCH_DEAD : 0,
@@ -383,10 +536,22 @@ static void midi_poll(void)
             continue;                         /* a note the keys hold: the computer echoing it back (MIDI thru) would
                                                * strike the string twice */
         if ((st & 0xF0u) == 0x90u && d2) {
+#if BOARD_SMK37
+            if ((st & 0x0Fu) == 9u && !stage_fmdrum.use_pcm_sd && fmdrum_note_on(&stage_fmdrum, (int)d1, (int)d2)) {
+                au.last_vel = d2;
+                continue;
+            }
+            stage_route_note_on((int)d1, touch((int)d2));
+#else
             erk_note_on((int)d1, touch((int)d2));
+#endif
             au.last_vel = d2;
         } else if ((st & 0xF0u) == 0x80u || (st & 0xF0u) == 0x90u) {
+#if BOARD_SMK37
+            stage_route_note_off((int)d1);
+#else
             erk_note_off((int)d1);
+#endif
         } else if ((st & 0xF0u) == 0xB0u) {
             if (d1 == 64u)
                 au.sus_midi = (int)d2;
@@ -394,8 +559,13 @@ static void midi_poll(void)
                 au.sost_midi = d2 >= 64u;
             else if (d1 == 67u)
                 au.soft_midi = (int)d2;
-            else if (d1 == 120u || d1 == 123u)
+            else if (d1 == 120u || d1 == 123u) {
                 erk_all_off();
+#if BOARD_SMK37
+                stage_mix_panic(&stage_mix);
+                fmdrum_panic(&stage_fmdrum);
+#endif
+            }
         } else if ((st & 0xF0u) == 0xE0u) {
             bend_set((int)(d1 | d2 << 7) - 8192, 8191, 0);
         }
@@ -411,7 +581,13 @@ static void events_poll(void)
         case EV_SUS_PAD: au.sus_pad = (int)v; break;
         case EV_SOST: au.sost_pad = (int)v; break;
         case EV_SOFT: au.soft_pad = (int)v; break;
-        case EV_ALL_OFF: erk_all_off(); break;
+        case EV_ALL_OFF:
+            erk_all_off();
+#if BOARD_SMK37
+            stage_mix_panic(&stage_mix);
+            fmdrum_panic(&stage_fmdrum);
+#endif
+            break;
         case EV_NOTE_ON: erk_note_on((int)(v & 0xFFu), (int)(v >> 8 & 0xFFu)); break;
         case EV_NOTE_OFF: erk_note_off((int)v); break;
         case EV_JACK_LEARN:
@@ -446,14 +622,142 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
             au.metro_acc += SUBBLK;
         }
         erk_render_gain(lr + 2u * s, (int)(n - s < SUBBLK ? n - s : SUBBLK), (int32_t)master_q12);
+#if BOARD_SMK37
+        if (stage_mix_active_voices(&stage_mix) > 0 || fmdrum_active(&stage_fmdrum) > 0) {
+            uint32_t k, i;
+            int32_t mq = (int32_t)master_q12;
+            uint32_t sub = n - s < SUBBLK ? n - s : SUBBLK;
+            int mix_on = stage_mix_active_voices(&stage_mix) > 0;
+            int drm_on = fmdrum_active(&stage_fmdrum) > 0;
+            for (k = 0; k < sub; k += ERK_BLOCK) {
+                int32_t sl[ERK_BLOCK], sr[ERK_BLOCK];
+                memset(sl, 0, sizeof sl);
+                memset(sr, 0, sizeof sr);
+                if (mix_on)
+                    stage_mix_render_block(&stage_mix, sl, sr);
+                if (drm_on)
+                    fmdrum_render_block(&stage_fmdrum, sl, sr, 32767);
+                for (i = 0; i < ERK_BLOCK && (k + i) < sub; i++) {
+                    int32_t addL = (sl[i] >> 7) * mq;
+                    int32_t addR = (sr[i] >> 7) * mq;
+                    int32_t oL = lr[2u * (s + k + i)] + addL;
+                    int32_t oR = lr[2u * (s + k + i) + 1u] + addR;
+                    lr[2u * (s + k + i)]      = oL < -8388607 ? -8388607 : oL > 8388607 ? 8388607 : oL;
+                    lr[2u * (s + k + i) + 1u] = oR < -8388607 ? -8388607 : oR > 8388607 ? 8388607 : oR;
+                }
+            }
+        }
+        stage_fx_process_24(&stage_fx, lr + 2u * s, n - s < SUBBLK ? n - s : SUBBLK);
+#endif
     }
 }
 
+#if BOARD_SMK37
+int stage_ble_at_boot(void) { return (int)stage_setlist.ble_enabled; }
+
+static void stage_save_upatches(void) { (void)plat_store_save(OBJ_USER_PATCHES, &stage_upatches, sizeof(stage_upatches)); }
+static void stage_save_setlist(void)  { (void)plat_store_save(OBJ_SETLIST, &stage_setlist, sizeof(stage_setlist)); }
+static void stage_save_fmdrum(void)   { (void)plat_store_save(OBJ_FM_DRUMKIT, &stage_fmdrum.kit, sizeof(stage_fmdrum.kit)); }
+
+static void stage_upatches_load(void)
+{
+    int n = plat_store_load(OBJ_USER_PATCHES, &stage_upatches, sizeof(stage_upatches));
+    if (n != (int)sizeof(stage_upatches) || !user_patches_valid(&stage_upatches))
+        user_patches_defaults(&stage_upatches);
+}
+
+static void stage_fmdrum_load(void)
+{
+    int n;
+    fmdrum_init(&stage_fmdrum);
+    n = plat_store_load(OBJ_FM_DRUMKIT, &stage_fmdrum.kit, sizeof(stage_fmdrum.kit));
+    if (n != (int)sizeof(stage_fmdrum.kit) || !fmdrum_kit_valid(&stage_fmdrum.kit))
+        fmdrum_factory_kit(&stage_fmdrum.kit);
+}
+
+int app_sysex(const uint8_t *p, uint32_t n)
+{
+    uint8_t prev_eng = (uint8_t)stage_mix.slot[0].eng;
+    int rc = stage_sysex_handle(p, n, &stage_mix, &stage_fx, &stage_fmdrum, &stage_upatches, &stage_setlist,
+                                sd_spi_ready(), plat_sysex_send, stage_save_upatches, stage_save_setlist, stage_save_fmdrum);
+    if (rc && (uint8_t)stage_mix.slot[0].eng != prev_eng) {
+        if (stage_mix.slot[0].eng != ENG_SAMPLER)
+            erk_all_off();
+        if (stage_mix.slot[0].eng == ENG_ORGAN) {
+            stage_fx.p.reverb_mix = 0u;
+            stage_fx_clear(&stage_fx);
+        }
+        syx_ui_dirty = 1u;
+    }
+    return rc;
+}
+
+void app_tick(void)
+{
+    arranger_tick_ms(&stage_arr, 1u);
+    arp_tick_ms(&stage_arp, 1u);
+    seq_lite_tick_ms(&stage_seq, 1u);
+}
+
+static void stage_arr_cb(void *ctx, sty_track_t trk, int note, int vel)
+{
+    (void)ctx;
+    if (trk == STY_TRK_DRUM && !stage_fmdrum.use_pcm_sd) {
+        if (vel > 0)
+            (void)fmdrum_note_on(&stage_fmdrum, note, vel);
+        return;
+    }
+    if (vel > 0)
+        stage_mix_slot_note_on(&stage_mix, 2, note, vel);
+    else
+        stage_mix_slot_note_off(&stage_mix, 2, note);
+}
+
+static void stage_arp_cb(void *ctx, int note, int vel)
+{
+    (void)ctx;
+    if (vel > 0)
+        stage_mix_note_on(&stage_mix, note, vel);
+    else
+        stage_mix_note_off(&stage_mix, note);
+}
+
+static void stage_setlist_load(void)
+{
+    int n = plat_store_load(OBJ_SETLIST, &stage_setlist, sizeof(stage_setlist));
+    if (n != (int)sizeof(stage_setlist) || !stage_setlist_valid(&stage_setlist))
+        stage_setlist_defaults(&stage_setlist);
+}
+
+void app_panic(void) { erk_panic(); stage_mix_panic(&stage_mix); fmdrum_panic(&stage_fmdrum); }
+void app_overload(void) { erk_shed(); stage_mix_shed(&stage_mix); }
+
+static const erk_cfg ENGINE = {ERK_REV_HALL, 7600, 1300, 16000, 9000, ERK_SAMPLED, 0};
+static erk_bank bank, bank_m1;
+static sd_loader_t sd_ld;
+
+static void stage_select_piano_bank(int use_m1)
+{
+    uint8_t want = use_m1 ? 1u : 0u;
+    if (want == piano_bank_is_m1)
+        return;
+    {
+        uint32_t lk = plat_lock();
+        erk_init(want ? &bank_m1 : &bank, &ENGINE);
+        piano_bank_is_m1 = want;
+        plat_unlock(lk);
+    }
+}
+#else
+int stage_ble_at_boot(void) { return 0; }
+int app_sysex(const uint8_t *p, uint32_t n) { (void)p; (void)n; return 0; }
+void app_tick(void) {}
 void app_panic(void) { erk_panic(); }
 void app_overload(void) { erk_shed(); }
 
 static const erk_cfg ENGINE = {ERK_REV_HALL, 7600, 1300, 16000, 9000, ERK_SAMPLED, 0};
 static erk_bank bank;
+#endif
 
 /* the user presets: 1.3's, or 1.0 .. 1.2's (12 bytes a preset) moved over, the pad layer off in them */
 static void slots_load(void)
@@ -484,13 +788,46 @@ void app_init(void)
 {
     settings_load();
     slots_load();
+#if BOARD_SMK37
+    {
+        const ms_bank *mb;
+        stage_setlist_load();
+        stage_upatches_load();
+        stage_fmdrum_load();
+        stage_mix_init(&stage_mix);
+        stage_fx_init(&stage_fx);
+        stage_ctrl_init(&stage_ctrl);
+        arranger_init(&stage_arr, stage_arr_cb, 0);
+        arp_init(&stage_arp, stage_arp_cb, 0);
+        seq_lite_init(&stage_seq, stage_arp_cb, 0);
+#if FM1B_BLE
+        plat_ble_enable(stage_setlist.ble_enabled);
+#endif
+        (void)sd_loader_init(&sd_ld, ERK_BANK, (uint32_t)sizeof(ERK_BANK));
+        (void)sd_loader_load_bank(&sd_ld, 0u, "/BANKS/PIANO.MSB", 1, plat_yield);
+        mb = sd_loader_bank(&sd_ld, 0u);
+        if (mb && !mb->is_msb1)
+            bank = mb->legacy;
+        else
+            erk_bank_open(&bank, ERK_BANK);
+        erk_bank_open(&bank_m1, M1_BANK);
+    }
+#else
     erk_bank_open(&bank, ERK_BANK);
+#endif
     erk_init(&bank, &ENGINE);
     apply_settings();
+#if SMK_NATIVE_STAGE
+    stage_apply_piano_voicing(0);
+#endif
 }
 
 /* ---------------------------------------------------------------- the UI */
+#if BOARD_SMK37
+enum { PG_PLAY, PG_TONE, PG_ROOM, PG_LAYER, PG_SETUP, PG_ABOUT, PG_STAGE, PG_PARA, PG_FX, PG_SYSTEM, NPAGES };
+#else
 enum { PG_PLAY, PG_TONE, PG_ROOM, PG_LAYER, PG_SETUP, PG_ABOUT, NPAGES };
+#endif
 enum { ST_BOOT, ST_RUN };
 enum { PD_SOFT, PD_SOST, PD_SUS, NPD };      /* the pedal buttons: SCALE, CHORD, SEQ REC (FM-1: SEL, ENV, REC) */
 static const uint8_t PD_BTN[NPD] = {B_SEL, B_ENV, B_REC};
@@ -511,8 +848,9 @@ static struct {
     uint32_t lit;                        /* the button lights as lit */
     uint32_t setup_q;                    /* what the SETUP page shows live (redrawn when it changes) */
     int metro;
-    uint32_t home_at, save_at, quiet_at;
+    uint32_t home_at, save_at, quiet_at, rec_at;
     int save_done;
+    uint8_t rec_undone;
     int slot_sel;                        /* the FM-1: the user preset PRESETS points at */
     uint32_t fm_keys;                    /* the FM-1: the keys held */
     uint8_t fm_note[NKEYS];
@@ -559,6 +897,9 @@ void app_say(const char *a, const char *b)
 
 #include "ui.c"
 #include "boot.c"
+#if SMK_NATIVE_STAGE
+#include "stage/stage_ui_modern.c"
+#endif
 
 /* ---------------------------------------------------------------- the voices and the presets, chosen */
 static void sound_changed(void)              /* tone, room ... all at once: every page and the header again */
@@ -747,6 +1088,281 @@ static void knobs_of(int page, knob_t *k)
         k[3].label = "xruns";
         itoa_s((int)plat_xruns(), k[3].value);
         k[3].amt = 0;
+#if BOARD_SMK37
+    } else if (page == PG_STAGE) {
+        static const char *const ENG_LBL[5] = {"Piano", "Organ", "FM 6-Op", "VA Synth", "Rhodes EP"};
+        static const char *const PAD_LBL[3] = {"Setlist", "FM Drum", "Arrang"};
+        int es = (stage_edit_slot && (stage_mix.mode == PERF_LAYER || stage_mix.mode == PERF_SPLIT)) ? 1 : 0;
+        int e = (int)stage_mix.slot[es].eng;
+        int ei = (e >= 1 && e <= 5) ? e - 1 : 0;
+        int pi = (int)(es ? stage_preset_b_idx[e >= 1 && e <= 5 ? e : 1] : stage_preset_idx[e >= 1 && e <= 5 ? e : 1]);
+        k[0].label = es ? "eng B" : "eng A";
+        cat_s(k[0].value, ENG_LBL[ei]);
+        k[0].n = 5; k[0].cur = ei;
+        k[1].label = es ? "pre B" : "pre A";
+        {
+            int np = (e == ENG_ORGAN) ? ORG_NPRESETS : (e == ENG_FM) ? FM_NPRESETS : (e == ENG_VA) ? VA_NPRESETS : (e == ENG_EP) ? EP_NPRESETS : 4;
+            if (e == ENG_ORGAN) cat_s(k[1].value, organ_preset_name(pi));
+            else if (e == ENG_FM) cat_s(k[1].value, fm_preset_name(pi));
+            else if (e == ENG_VA) cat_s(k[1].value, va_preset_name(pi));
+            else if (e == ENG_EP) cat_s(k[1].value, ep_preset_name(pi));
+            else cat_s(k[1].value, pi == 1 ? "Bright" : pi == 2 ? "M1 Piano" : pi == 3 ? "Felt" : "Concert");
+            k[1].amt = np > 1 ? (float)pi / (float)(np - 1) : 0.0f;
+        }
+        k[2].label = "mode";
+        cat_s(k[2].value, stage_mode_name(stage_mix.mode));
+        k[2].n = 4; k[2].cur = (int)stage_mix.mode;
+        k[3].label = "pads";
+        cat_s(k[3].value, PAD_LBL[stage_pad_mode < 3u ? stage_pad_mode : 0u]);
+        k[3].n = 3; k[3].cur = (int)stage_pad_mode;
+    } else if (page == PG_PARA) {
+        if (stage_pad_mode == 1u) {
+            const fmdrum_piece_t *pc = &stage_fmdrum.kit.p[stage_fmdrum.last_piece & 15u];
+            if (stage_para_sub == 1u) {
+                static const char *const DM[3] = {"Tone", "Snare", "Metal"};
+                k[0].label = "noise"; itoa_s((int)pc->noise_fb, k[0].value); k[0].amt = pc->noise_fb / 100.0f;
+                k[1].label = "vol";   itoa_s((int)pc->volume, k[1].value);   k[1].amt = pc->volume / 127.0f;
+                k[2].label = "pan";   itoa_s((int)pc->pan, k[2].value);      k[2].amt = (pc->pan + 64) / 127.0f;
+                k[3].label = "mode";  cat_s(k[3].value, DM[pc->tone_mode < 3u ? pc->tone_mode : 0u]);
+                k[3].n = 3; k[3].cur = (int)pc->tone_mode;
+            } else {
+                k[0].label = "pitch";  itoa_s((int)pc->pitch, k[0].value);     k[0].amt = pc->pitch / 127.0f;
+                k[1].label = "sweep";  itoa_s((int)pc->sweep, k[1].value);     k[1].amt = pc->sweep / 100.0f;
+                k[2].label = "decay";  itoa_s((int)pc->decay, k[2].value);     k[2].amt = pc->decay / 100.0f;
+                k[3].label = "mod";    itoa_s((int)pc->mod_index, k[3].value); k[3].amt = pc->mod_index / 100.0f;
+            }
+        } else if (stage_mix.slot[0].eng == ENG_ORGAN) {
+            const organ_params_t *p = &stage_mix.slot[0].u.organ.p;
+            if (stage_para_sub == 1u || stage_para_sub == 2u) {
+                static const char *const DBL[9] = {"16'", "5 1/3", "8'", "4'", "2 2/3", "2'", "1 3/5", "1 1/3", "1'"};
+                int base = (stage_para_sub == 1u) ? 0 : 5;
+                int j;
+                for (j = 0; j < 4; j++) {
+                    k[j].label = DBL[base + j];
+                    itoa_s((int)p->drawbar[base + j], k[j].value);
+                    k[j].amt = p->drawbar[base + j] / 8.0f;
+                }
+            } else if (stage_para_sub == 3u) {
+                /* 4/4 PREAMP + LESLIE 122 CABINET ("Cola" de pré-amplificador) */
+                const organ_state_t *og = &stage_mix.slot[0].u.organ;
+                k[0].label = "glue"; pct_text(k[0].value, og->pre_glue);   k[0].amt = og->pre_glue / 100.0f;
+                k[1].label = "cab";  pct_text(k[1].value, og->cab_tone);   k[1].amt = og->cab_tone / 100.0f;
+                k[2].label = "body"; pct_text(k[2].value, og->cab_body);   k[2].amt = og->cab_body / 100.0f;
+                k[3].label = "horn"; pct_text(k[3].value, og->horn_depth); k[3].amt = og->horn_depth / 100.0f;
+            } else {
+                k[0].label = "drive";
+                if (p->drive == 0) cat_s(k[0].value, "OFF"); else itoa_s((int)p->drive, k[0].value);
+                k[0].amt = p->drive / 100.0f;
+                k[1].label = "rotary";
+                cat_s(k[1].value, !p->rotary_on ? "OFF" : p->rotary_fast ? "FAST" : "SLOW");
+                k[1].n = 3; k[1].cur = !p->rotary_on ? 0 : p->rotary_fast ? 2 : 1;
+                k[2].label = "perc";
+                cat_s(k[2].value, !p->perc_on ? "OFF" : p->perc_3rd ? "3RD" : "2ND");
+                k[2].n = 3; k[2].cur = !p->perc_on ? 0 : p->perc_3rd ? 2 : 1;
+                k[3].label = "click";
+                itoa_s((int)p->key_click, k[3].value);
+                k[3].amt = p->key_click / 100.0f;
+            }
+        } else if (stage_mix.slot[0].eng == ENG_VA) {
+            const va_state_t *vs = &stage_mix.slot[0].u.va;
+            if (stage_para_sub == 1u) {
+                /* VA Subpage 2/7: WAVE + FILTER + SUB + F.ENV */
+                static const char *const W1[5] = {"Saw", "Pulse", "Tri", "SSaw", "DWGS"};
+                static const char *const FT[4] = {"LP 12", "BP 12", "HP 12", "Moog24"};
+                const va_params_t *p = &vs->p;
+                k[0].label = "wave 1"; cat_s(k[0].value, W1[p->wave < 5u ? p->wave : 0u]);   k[0].n = 5; k[0].cur = (int)p->wave;
+                k[1].label = "filt";   cat_s(k[1].value, FT[p->filt_type & 3u]);           k[1].n = 4; k[1].cur = (int)(p->filt_type & 3u);
+                k[2].label = "sub";    pct_text(k[2].value, p->sub_level);                   k[2].amt = p->sub_level / 100.0f;
+                k[3].label = "f.env";  pct_text(k[3].value, p->filt_env_amt);                k[3].amt = p->filt_env_amt / 100.0f;
+            } else if (stage_para_sub == 2u) {
+                /* VA Subpage 3/7: Amp Envelope ADSR (Attack / Decay / Sustain / Release) */
+                const va_params_t *p = &vs->p;
+                k[0].label = "attack";  itoa_s((int)p->amp_a, k[0].value); k[0].amt = p->amp_a / 100.0f;
+                k[1].label = "decay";   itoa_s((int)p->amp_d, k[1].value); k[1].amt = p->amp_d / 100.0f;
+                k[2].label = "sustain"; itoa_s((int)p->amp_s, k[2].value); k[2].amt = p->amp_s / 100.0f;
+                k[3].label = "release"; itoa_s((int)p->amp_r, k[3].value); k[3].amt = p->amp_r / 100.0f;
+            } else if (stage_para_sub == 3u) {
+                /* VA Subpage 4/7: LFO + Poly-Mod + Stereo Voice Spread */
+                k[0].label = "lfo rt"; itoa_s((int)vs->lfo_rate, k[0].value);      k[0].amt = vs->lfo_rate / 100.0f;
+                k[1].label = "lfo dp"; itoa_s((int)vs->lfo_depth, k[1].value);     k[1].amt = vs->lfo_depth / 100.0f;
+                k[2].label = "polymd"; itoa_s((int)vs->poly_mod, k[2].value);      k[2].amt = vs->poly_mod / 100.0f;
+                k[3].label = "spread"; itoa_s((int)vs->stereo_spread, k[3].value); k[3].amt = vs->stereo_spread / 100.0f;
+            } else if (stage_para_sub == 4u) {
+                /* VA Subpage 5/7: microKORG Sync/Ring + DWGS Wave + LFO Wave + Virtual Patch */
+                static const char *const XM[3] = {"OFF", "Sync", "Ring"};
+                static const char *const DW[8] = {"Organ", "Bell", "Vox", "Brass", "EP", "Reed", "Bass", "Air"};
+                static const char *const LW[3] = {"Sine", "Tri", "S&H"};
+                k[0].label = "xmod";   cat_s(k[0].value, XM[vs->osc_xmod < 3u ? vs->osc_xmod : 0u]); k[0].n = 3; k[0].cur = (int)vs->osc_xmod;
+                k[1].label = "dwgs";   cat_s(k[1].value, DW[vs->dwgs_idx & 7u]);                      k[1].n = 8; k[1].cur = (int)(vs->dwgs_idx & 7u);
+                k[2].label = "lfo wv"; cat_s(k[2].value, LW[vs->lfo_wave < 3u ? vs->lfo_wave : 0u]);  k[2].n = 3; k[2].cur = (int)vs->lfo_wave;
+                k[3].label = "vp vel"; itoa_s((int)vs->vpatch[2].amt, k[3].value); k[3].amt = (vs->vpatch[2].amt + 64) / 127.0f;
+            } else if (stage_para_sub == 5u || stage_para_sub == 6u) {
+                /* VA Subpage 6/7 (OSC 2) & 7/7 (OSC 3) */
+                static const char *const WN[4] = {"Saw", "Pulse", "Tri", "Noise"};
+                const va_osc_t *os = (stage_para_sub == 5u) ? &vs->osc2 : &vs->osc3;
+                k[0].label = "wave";   cat_s(k[0].value, WN[os->wave & 3u]); k[0].n = 4; k[0].cur = (int)(os->wave & 3u);
+                k[1].label = "semi";
+                if (os->semi > 0) { k[1].value[0] = '+'; itoa_s((int)os->semi, k[1].value + 1); }
+                else itoa_s((int)os->semi, k[1].value);
+                k[1].amt = (os->semi + 24) / 48.0f;
+                k[2].label = "detune"; itoa_s((int)os->detune, k[2].value); k[2].amt = os->detune / 100.0f;
+                k[3].label = "mix";    pct_text(k[3].value, os->level);     k[3].amt = os->level / 100.0f;
+            } else if (stage_para_sub == 7u) {
+                /* VA Subpage 8/8: Oscillator Mixer (OSC 1 / SUB / OSC 2 / OSC 3) */
+                k[0].label = "osc 1"; pct_text(k[0].value, vs->osc1_level);   k[0].amt = vs->osc1_level / 100.0f;
+                k[1].label = "sub";   pct_text(k[1].value, vs->p.sub_level);  k[1].amt = vs->p.sub_level / 100.0f;
+                k[2].label = "osc 2"; pct_text(k[2].value, vs->osc2.level);   k[2].amt = vs->osc2.level / 100.0f;
+                k[3].label = "osc 3"; pct_text(k[3].value, vs->osc3.level);   k[3].amt = vs->osc3.level / 100.0f;
+            } else {
+                static const char *const VM[3] = {"Poly", "Mono", "Legato"};
+                const va_params_t *p = &vs->p;
+                k[0].label = "cutoff"; itoa_s((int)p->cutoff, k[0].value); k[0].amt = p->cutoff / 100.0f;
+                k[1].label = "reso";   itoa_s((int)p->reso, k[1].value);   k[1].amt = p->reso / 100.0f;
+                k[2].label = "glide";  itoa_s((int)p->glide, k[2].value);  k[2].amt = p->glide / 100.0f;
+                k[3].label = "voice";  cat_s(k[3].value, VM[p->poly_mode < 3u ? p->poly_mode : 0u]);
+                k[3].n = 3; k[3].cur = (int)p->poly_mode;
+            }
+        } else if (stage_mix.slot[0].eng == ENG_EP) {
+            const ep_params_t *p = &stage_mix.slot[0].u.ep.p;
+            k[0].label = "tine";   itoa_s((int)p->tine, k[0].value);       k[0].amt = p->tine / 100.0f;
+            k[1].label = "bark";   itoa_s((int)p->bark, k[1].value);       k[1].amt = p->bark / 100.0f;
+            k[2].label = "trem";   itoa_s((int)p->trem_depth, k[2].value); k[2].amt = p->trem_depth / 100.0f;
+            k[3].label = "rate";   itoa_s((int)p->trem_rate, k[3].value);  k[3].amt = p->trem_rate / 100.0f;
+        } else if (stage_mix.slot[0].eng == ENG_FM) {
+            const fm_patch_t *p = &stage_mix.slot[0].u.fm.patch;
+            if (stage_para_sub == 1u) {
+                k[0].label = "bright"; pct_text(k[0].value, p->mod_bright); k[0].amt = p->mod_bright / 100.0f;
+                k[1].label = "atk";    pct_text(k[1].value, p->env_atk);    k[1].amt = p->env_atk / 100.0f;
+                k[2].label = "vel";    itoa_s((int)p->op[1].vel_sens, k[2].value); k[2].amt = p->op[1].vel_sens / 7.0f;
+                k[3].label = "sync";   cat_s(k[3].value, p->key_sync ? "ON" : "OFF");
+                k[3].n = 2; k[3].cur = p->key_sync ? 1 : 0;
+            } else if (stage_para_sub == 2u) {
+                k[0].label = "lfo";    itoa_s((int)p->lfo_speed, k[0].value); k[0].amt = p->lfo_speed / 99.0f;
+                k[1].label = "pmd";    itoa_s((int)p->lfo_pmd, k[1].value);   k[1].amt = p->lfo_pmd / 99.0f;
+                k[2].label = "amd";    itoa_s((int)p->lfo_amd, k[2].value);   k[2].amt = p->lfo_amd / 99.0f;
+                k[3].label = "spread"; pct_text(k[3].value, p->spread);        k[3].amt = p->spread / 100.0f;
+            } else if (stage_para_sub == 3u) {
+                int oct = (int)stage_mix.slot[0].transpose / 12;
+                int trn = (int)stage_mix.slot[0].transpose;
+                k[0].label = "oct";
+                if (oct > 0) { k[0].value[0] = '+'; itoa_s(oct, k[0].value + 1); } else itoa_s(oct, k[0].value);
+                k[0].amt = (oct + 2) / 4.0f;
+                k[1].label = "transp";
+                if (trn > 0) { k[1].value[0] = '+'; itoa_s(trn, k[1].value + 1); } else itoa_s(trn, k[1].value);
+                k[1].amt = (trn + 24) / 48.0f;
+                k[2].label = "mod";    itoa_s((int)p->op[1].level, k[2].value);   k[2].amt = p->op[1].level / 99.0f;
+                k[3].label = "fb";     itoa_s((int)p->feedback, k[3].value);      k[3].amt = p->feedback / 7.0f;
+            } else {
+                k[0].label = "algo";   itoa_s((int)p->algorithm + 1, k[0].value); k[0].amt = p->algorithm / 31.0f;
+                k[1].label = "fb";     itoa_s((int)p->feedback, k[1].value);      k[1].amt = p->feedback / 7.0f;
+                k[2].label = "mod";    itoa_s((int)p->op[1].level, k[2].value);   k[2].amt = p->op[1].level / 99.0f;
+                k[3].label = "rel";    pct_text(k[3].value, p->env_rel);          k[3].amt = p->env_rel / 100.0f;
+            }
+        } else {
+            k[0].label = "tone";   cat_s(k[0].value, TONE_TITLE[set.tone]);   k[0].n = 4; k[0].cur = set.tone;
+            k[1].label = "brill";  pct_text(k[1].value, set.brill);           k[1].amt = set.brill / 100.0f;
+            k[2].label = "reso";   pct_text(k[2].value, set.reso);            k[2].amt = set.reso / 100.0f;
+            k[3].label = "pad";    pct_text(k[3].value, set.layer);           k[3].amt = set.layer / 100.0f;
+        }
+    } else if (page == PG_FX) {
+        if (stage_fx_sub == 1u) {
+            /* 2/7 Dedicated ROTARY / LESLIE edit page */
+            const organ_state_t *og = &stage_mix.slot[0].u.organ;
+            int shz = og->rot_slow_dhz ? (int)og->rot_slow_dhz : 24;
+            int fhz = og->rot_fast_dhz ? (int)og->rot_fast_dhz : 70;
+            char t[8];
+            k[0].label = "rotary";
+            cat_s(k[0].value, !og->p.rotary_on ? "OFF" : og->p.rotary_fast ? "FAST" : "SLOW");
+            k[0].n = 3; k[0].cur = !og->p.rotary_on ? 0 : og->p.rotary_fast ? 2 : 1;
+            k[1].label = "drive";
+            if (og->p.drive == 0) cat_s(k[1].value, "OFF"); else itoa_s((int)og->p.drive, k[1].value);
+            k[1].amt = og->p.drive / 100.0f;
+            k[2].label = "slow";
+            itoa_s(shz / 10, t); cat_s(k[2].value, t); cat_s(k[2].value, "."); itoa_s(shz % 10, t); cat_s(k[2].value, t);
+            k[2].amt = (shz - 5) / 55.0f;
+            k[3].label = "fast";
+            itoa_s(fhz / 10, t); cat_s(k[3].value, t); cat_s(k[3].value, "."); itoa_s(fhz % 10, t); cat_s(k[3].value, t);
+            k[3].amt = (fhz - 40) / 60.0f;
+        } else if (stage_fx_sub == 2u) {
+            /* 3/7 Dedicated CHORUS edit page */
+            k[0].label = "mix";    pct_text(k[0].value, stage_fx.p.chorus_mix);   k[0].amt = stage_fx.p.chorus_mix / 100.0f;
+            k[1].label = "rate";   pct_text(k[1].value, stage_fx.p.chorus_rate);  k[1].amt = stage_fx.p.chorus_rate / 100.0f;
+            k[2].label = "depth";  pct_text(k[2].value, stage_fx.p.chorus_depth); k[2].amt = stage_fx.p.chorus_depth / 100.0f;
+            k[3].label = "chorus"; cat_s(k[3].value, stage_fx.p.chorus_mix ? "ON" : "OFF");
+            k[3].n = 2; k[3].cur = stage_fx.p.chorus_mix ? 1 : 0;
+        } else if (stage_fx_sub == 3u) {
+            /* 4/7 Dedicated DELAY edit page */
+            k[0].label = "mix";    pct_text(k[0].value, stage_fx.p.delay_mix);  k[0].amt = stage_fx.p.delay_mix / 100.0f;
+            k[1].label = "time";   pct_text(k[1].value, stage_fx.p.delay_time); k[1].amt = stage_fx.p.delay_time / 100.0f;
+            k[2].label = "fb";     pct_text(k[2].value, stage_fx.p.delay_fb);   k[2].amt = stage_fx.p.delay_fb / 100.0f;
+            k[3].label = "mode";   cat_s(k[3].value, stage_fx.p.delay_pingpong ? "PingP" : "Norm");
+            k[3].n = 2; k[3].cur = stage_fx.p.delay_pingpong ? 1 : 0;
+        } else if (stage_fx_sub == 4u) {
+            /* 5/7 Dedicated REVERB edit page */
+            k[0].label = "mix";    pct_text(k[0].value, stage_fx.p.reverb_mix);  k[0].amt = stage_fx.p.reverb_mix / 100.0f;
+            k[1].label = "size";   pct_text(k[1].value, stage_fx.p.reverb_size); k[1].amt = stage_fx.p.reverb_size / 100.0f;
+            k[2].label = "damp";   pct_text(k[2].value, stage_fx.p.reverb_damp); k[2].amt = stage_fx.p.reverb_damp / 100.0f;
+            k[3].label = "reverb"; cat_s(k[3].value, stage_fx.p.reverb_mix ? "ON" : "OFF");
+            k[3].n = 2; k[3].cur = stage_fx.p.reverb_mix ? 1 : 0;
+        } else if (stage_fx_sub == 5u) {
+            /* 6/7 Dedicated 4-BAND EQ page */
+            static const char *const EQL[4] = {"low", "l-mid", "h-mid", "high"};
+            int j;
+            for (j = 0; j < 4; j++) {
+                int g = (int)stage_fx.p.eq_gain[j];
+                k[j].label = EQL[j];
+                if (g > 0) { k[j].value[0] = '+'; itoa_s(g, k[j].value + 1); }
+                else itoa_s(g, k[j].value);
+                k[j].amt = (g + 12) / 24.0f;
+            }
+        } else if (stage_fx_sub == 6u) {
+            /* 7/7 Dedicated MOD INSERT & LIMITER page */
+            static const char *const MN[4] = {"OFF", "Trem", "Pan", "Phas"};
+            k[0].label = "insert"; cat_s(k[0].value, MN[stage_fx.p.mod_type & 3u]);
+            k[0].n = 4; k[0].cur = (int)(stage_fx.p.mod_type & 3u);
+            k[1].label = "rate";   pct_text(k[1].value, stage_fx.p.mod_rate);  k[1].amt = stage_fx.p.mod_rate / 100.0f;
+            k[2].label = "depth";  pct_text(k[2].value, stage_fx.p.mod_depth); k[2].amt = stage_fx.p.mod_depth / 100.0f;
+            k[3].label = "limit";  cat_s(k[3].value, stage_fx.p.limiter_on ? "ON" : "OFF");
+            k[3].n = 2; k[3].cur = stage_fx.p.limiter_on ? 1 : 0;
+        } else {
+            /* 1/7 Main FX MIX overview */
+            k[0].label = "chorus"; pct_text(k[0].value, stage_fx.p.chorus_mix); k[0].amt = stage_fx.p.chorus_mix / 100.0f;
+            k[1].label = "delay";  pct_text(k[1].value, stage_fx.p.delay_mix);  k[1].amt = stage_fx.p.delay_mix / 100.0f;
+            k[2].label = "reverb"; pct_text(k[2].value, stage_fx.p.reverb_mix); k[2].amt = stage_fx.p.reverb_mix / 100.0f;
+            k[3].label = "limit";  cat_s(k[3].value, stage_fx.p.limiter_on ? "ON" : "OFF");
+            k[3].n = 2; k[3].cur = stage_fx.p.limiter_on ? 1 : 0;
+        }
+    } else if (page == PG_SYSTEM) {
+        if (stage_sys_sub == 1u) {
+            /* 2/3 TUNING & PITCH BEND */
+            static const char *const NN[12] = {"C","C#","D","Eb","E","F","F#","G","Ab","A","Bb","B"};
+            char ob[6];
+            int sn = (int)stage_mix.split_note;
+            k[0].label = "bend"; itoa_s((int)stage_bend_semis, k[0].value); cat_s(k[0].value, " st");
+            k[0].amt = (stage_bend_semis - 1) / 11.0f;
+            k[1].label = "split";
+            k[1].value[0] = 0; cat_s(k[1].value, NN[sn % 12]); itoa_s(sn / 12 - 1, ob); cat_s(k[1].value, ob);
+            k[1].amt = (sn - 36) / 60.0f;
+            k[2].label = "transp";
+            if (stage_mix.slot[0].transpose > 0) { k[2].value[0] = '+'; itoa_s((int)stage_mix.slot[0].transpose, k[2].value + 1); }
+            else itoa_s((int)stage_mix.slot[0].transpose, k[2].value);
+            k[2].amt = (stage_mix.slot[0].transpose + 12) / 24.0f;
+            k[3].label = "reset"; cat_s(k[3].value, "2st/C4"); k[3].n = 2; k[3].cur = 0;
+        } else {
+            k[0].label = "local";
+            cat_s(k[0].value, stage_ctrl_local_effective(&stage_ctrl) ? "ON" : "OFF");
+            k[0].n = 2; k[0].cur = stage_ctrl_local_effective(&stage_ctrl) ? 1 : 0;
+            k[1].label = "leds";
+            itoa_s((int)stage_setlist.led_brightness, k[1].value); cat_s(k[1].value, "%");
+            k[1].amt = stage_setlist.led_brightness / 100.0f;
+            k[2].label = "drums";
+            cat_s(k[2].value, stage_fmdrum.use_pcm_sd ? "SD PCM" : "FM Kit");
+            k[2].n = 2; k[2].cur = stage_fmdrum.use_pcm_sd ? 1 : 0;
+            k[3].label = "ble";
+            cat_s(k[3].value, stage_setlist.ble_enabled ? "ON" : "OFF");
+            k[3].n = 2; k[3].cur = stage_setlist.ble_enabled ? 1 : 0;
+        }
+#endif
     } else {
         float secs = erk_room_seconds(set.room, q15_of(set.size));
         int ds = (int)(secs * 10 + 0.5f);
@@ -779,6 +1395,264 @@ static void knob_turn(int page, int i, int d)
     int lo = 0, hi = 100, step = 2, choice = 0;
     if (page == PG_ABOUT)
         return;
+#if BOARD_SMK37
+    if (page == PG_STAGE) {
+        int es = (stage_edit_slot && (stage_mix.mode == PERF_LAYER || stage_mix.mode == PERF_SPLIT)) ? 1 : 0;
+        int e = (int)stage_mix.slot[es].eng;
+        if (e < 1 || e > 5) e = es ? ENG_VA : ENG_SAMPLER;
+        if (i == 0) {
+            int ne = clamp(e + d, (int)(es ? ENG_ORGAN : ENG_SAMPLER), (int)ENG_EP);
+            if (ne != e) {
+                uint8_t *ptab = es ? stage_preset_b_idx : stage_preset_idx;
+                uint32_t lk = plat_lock();
+                if (!es && ne != ENG_SAMPLER) erk_all_off();
+                stage_mix_set_slot(&stage_mix, es, (stage_eng_t)ne, (int)ptab[ne], 1);
+                if (!es) {
+                    if (ne == ENG_ORGAN) {
+                        stage_reset_eq_flat();
+                        stage_fx.p.reverb_mix = 0u;
+                        stage_fx_clear(&stage_fx);
+                    } else if (ne == ENG_SAMPLER) {
+                        stage_apply_piano_voicing((int)ptab[ENG_SAMPLER]);
+                    } else {
+                        if (e == ENG_SAMPLER) stage_reset_eq_flat();
+                        if (e == ENG_ORGAN && stage_fx.p.reverb_mix == 0u)
+                            stage_fx.p.reverb_mix = set.amount;
+                    }
+                }
+                plat_unlock(lk);
+                app_say(es ? "SLOT B" : "SLOT A", stage_eng_short((uint8_t)ne));
+            }
+        } else if (i == 1) {
+            int np = (e == ENG_ORGAN) ? ORG_NPRESETS : (e == ENG_FM) ? FM_NPRESETS : (e == ENG_VA) ? VA_NPRESETS : (e == ENG_EP) ? EP_NPRESETS : 4;
+            uint8_t *ptab = es ? stage_preset_b_idx : stage_preset_idx;
+            int pi = clamp((int)ptab[e] + d, 0, np - 1);
+            ptab[e] = (uint8_t)pi;
+            if (!es && e == ENG_SAMPLER) {
+                stage_apply_piano_voicing(pi);
+            } else {
+                uint32_t lk = plat_lock();
+                stage_mix_set_slot(&stage_mix, es, (stage_eng_t)e, pi, 1);
+                plat_unlock(lk);
+                if (!es && e == ENG_VA)
+                    stage_bend_semis = (pi == 18) ? 12u : 2u; /* Prayer Lead: +/-12 st octave dive! */
+            }
+        } else if (i == 2) {
+            int nm = clamp((int)stage_mix.mode + d, 0, 3);
+            stage_mix_set_mode(&stage_mix, (stage_perf_mode_t)nm, stage_mix.split_note);
+            if (nm == PERF_LAYER || nm == PERF_SPLIT) {
+                if (stage_mix.slot[1].eng == ENG_NONE)
+                    stage_mix_set_slot(&stage_mix, 1, ENG_VA, 0, 1);
+            } else {
+                stage_edit_slot = 0u;
+            }
+        } else if (i == 3) {
+            stage_pad_mode = (uint8_t)clamp((int)stage_pad_mode + d, 0, 2);
+        }
+        ui.active = i; ui.active_at = plat_ms(); ui.strip_q = -1; ui.full = 1; ui.head_q = -1;
+        return;
+    }
+    if (page == PG_PARA) {
+        if (stage_pad_mode == 1u) {
+            fmdrum_edit_knob(&stage_fmdrum, (stage_para_sub == 1u ? 4 : 0) + i, d * 2);
+            fmdrum_trigger_piece(&stage_fmdrum, (int)stage_fmdrum.last_piece, 100);
+        } else if (stage_mix.slot[0].eng == ENG_ORGAN) {
+            organ_params_t *p = &stage_mix.slot[0].u.organ.p;
+            if (stage_para_sub == 1u || stage_para_sub == 2u) {
+                int idx = (stage_para_sub == 1u ? 0 : 5) + i;
+                organ_set_drawbar(&stage_mix.slot[0].u.organ, idx, (int)p->drawbar[idx] + d);
+            } else if (stage_para_sub == 3u) {
+                organ_state_t *og = &stage_mix.slot[0].u.organ;
+                if (i == 0) og->pre_glue = (uint8_t)clamp((int)og->pre_glue + d * 4, 0, 100);
+                else if (i == 1) og->cab_tone = (uint8_t)clamp((int)og->cab_tone + d * 4, 0, 100);
+                else if (i == 2) og->cab_body = (uint8_t)clamp((int)og->cab_body + d * 4, 0, 100);
+                else if (i == 3) og->horn_depth = (uint8_t)clamp((int)og->horn_depth + d * 4, 0, 100);
+            } else {
+                if (i == 0) p->drive = (uint8_t)clamp((int)p->drive + d * 2, 0, 100);
+                else if (i == 1) {
+                    int r = clamp((!p->rotary_on ? 0 : p->rotary_fast ? 2 : 1) + d, 0, 2);
+                    p->rotary_on = (uint8_t)(r > 0); p->rotary_fast = (uint8_t)(r == 2);
+                    stage_mix.slot[0].u.organ.rot_mod = p->rotary_fast ? 127u : 0u;
+                } else if (i == 2) {
+                    int pc = clamp((!p->perc_on ? 0 : p->perc_3rd ? 2 : 1) + d, 0, 2);
+                    p->perc_on = (uint8_t)(pc > 0); p->perc_3rd = (uint8_t)(pc == 2);
+                } else if (i == 3) p->key_click = (uint8_t)clamp((int)p->key_click + d * 4, 0, 100);
+            }
+        } else if (stage_mix.slot[0].eng == ENG_VA) {
+            va_state_t *vs = &stage_mix.slot[0].u.va;
+            if (stage_para_sub == 1u) {
+                va_params_t *p = &vs->p;
+                if (i == 0) p->wave = (uint8_t)clamp((int)p->wave + d, 0, 4);
+                else if (i == 1) p->filt_type = (uint8_t)clamp((int)p->filt_type + d, 0, 3);
+                else if (i == 2) p->sub_level = (uint8_t)clamp((int)p->sub_level + d * 4, 0, 100);
+                else if (i == 3) p->filt_env_amt = (uint8_t)clamp((int)p->filt_env_amt + d * 4, 0, 100);
+            } else if (stage_para_sub == 2u) {
+                va_params_t *p = &vs->p;
+                if (i == 0) p->amp_a = (uint8_t)clamp((int)p->amp_a + d * 3, 0, 100);
+                else if (i == 1) p->amp_d = (uint8_t)clamp((int)p->amp_d + d * 3, 0, 100);
+                else if (i == 2) p->amp_s = (uint8_t)clamp((int)p->amp_s + d * 3, 0, 100);
+                else if (i == 3) p->amp_r = (uint8_t)clamp((int)p->amp_r + d * 3, 0, 100);
+            } else if (stage_para_sub == 3u) {
+                if (i == 0) vs->lfo_rate = (uint8_t)clamp((int)vs->lfo_rate + d * 3, 0, 100);
+                else if (i == 1) vs->lfo_depth = (uint8_t)clamp((int)vs->lfo_depth + d * 3, 0, 100);
+                else if (i == 2) vs->poly_mod = (uint8_t)clamp((int)vs->poly_mod + d * 3, 0, 100);
+                else if (i == 3) vs->stereo_spread = (uint8_t)clamp((int)vs->stereo_spread + d * 4, 0, 100);
+            } else if (stage_para_sub == 4u) {
+                if (i == 0) vs->osc_xmod = (uint8_t)clamp((int)vs->osc_xmod + d, 0, 2);
+                else if (i == 1) vs->dwgs_idx = (uint8_t)clamp((int)vs->dwgs_idx + d, 0, 7);
+                else if (i == 2) vs->lfo_wave = (uint8_t)clamp((int)vs->lfo_wave + d, 0, 2);
+                else if (i == 3) vs->vpatch[2].amt = (int8_t)clamp((int)vs->vpatch[2].amt + d * 4, -64, 63);
+            } else if (stage_para_sub == 5u || stage_para_sub == 6u) {
+                va_osc_t *os = (stage_para_sub == 5u) ? &vs->osc2 : &vs->osc3;
+                if (i == 0) os->wave = (uint8_t)clamp((int)os->wave + d, 0, 3);
+                else if (i == 1) os->semi = (int8_t)clamp((int)os->semi + d, -24, 24);
+                else if (i == 2) os->detune = (uint8_t)clamp((int)os->detune + d * 3, 0, 100);
+                else if (i == 3) os->level = (uint8_t)clamp((int)os->level + d * 4, 0, 100);
+            } else if (stage_para_sub == 7u) {
+                if (i == 0) vs->osc1_level = (uint8_t)clamp((int)vs->osc1_level + d * 4, 0, 100);
+                else if (i == 1) vs->p.sub_level = (uint8_t)clamp((int)vs->p.sub_level + d * 4, 0, 100);
+                else if (i == 2) vs->osc2.level = (uint8_t)clamp((int)vs->osc2.level + d * 4, 0, 100);
+                else if (i == 3) vs->osc3.level = (uint8_t)clamp((int)vs->osc3.level + d * 4, 0, 100);
+            } else {
+                va_params_t *p = &vs->p;
+                if (i == 0) p->cutoff = (uint8_t)clamp((int)p->cutoff + d * 3, 0, 100);
+                else if (i == 1) p->reso = (uint8_t)clamp((int)p->reso + d * 3, 0, 100);
+                else if (i == 2) p->glide = (uint8_t)clamp((int)p->glide + d * 3, 0, 100);
+                else if (i == 3) p->poly_mode = (uint8_t)clamp((int)p->poly_mode + d, 0, 2);
+            }
+        } else if (stage_mix.slot[0].eng == ENG_EP) {
+            ep_params_t *p = &stage_mix.slot[0].u.ep.p;
+            if (i == 0) p->tine = (uint8_t)clamp((int)p->tine + d * 3, 0, 100);
+            else if (i == 1) p->bark = (uint8_t)clamp((int)p->bark + d * 3, 0, 100);
+            else if (i == 2) p->trem_depth = (uint8_t)clamp((int)p->trem_depth + d * 4, 0, 100);
+            else if (i == 3) p->trem_rate = (uint8_t)clamp((int)p->trem_rate + d * 4, 0, 100);
+        } else if (stage_mix.slot[0].eng == ENG_FM) {
+            fm_patch_t *p = &stage_mix.slot[0].u.fm.patch;
+            if (stage_para_sub == 1u) {
+                if (i == 0) p->mod_bright = (uint8_t)clamp((int)p->mod_bright + d * 4, 0, 100);
+                else if (i == 1) p->env_atk = (uint8_t)clamp((int)p->env_atk + d * 4, 0, 100);
+                else if (i == 2) p->op[1].vel_sens = (uint8_t)clamp((int)p->op[1].vel_sens + d, 0, 7);
+                else if (i == 3) p->key_sync = d > 0 ? 1u : d < 0 ? 0u : p->key_sync;
+            } else if (stage_para_sub == 2u) {
+                if (i == 0) p->lfo_speed = (uint8_t)clamp((int)p->lfo_speed + d * 3, 0, 99);
+                else if (i == 1) p->lfo_pmd = (uint8_t)clamp((int)p->lfo_pmd + d * 3, 0, 99);
+                else if (i == 2) p->lfo_amd = (uint8_t)clamp((int)p->lfo_amd + d * 3, 0, 99);
+                else if (i == 3) p->spread = (uint8_t)clamp((int)p->spread + d * 4, 0, 100);
+            } else if (stage_para_sub == 3u) {
+                if (i == 0) stage_mix.slot[0].transpose = (int8_t)clamp((int)stage_mix.slot[0].transpose + d * 12, -24, 24);
+                else if (i == 1) stage_mix.slot[0].transpose = (int8_t)clamp((int)stage_mix.slot[0].transpose + d, -24, 24);
+                else if (i == 2) p->op[1].level = (uint8_t)clamp((int)p->op[1].level + d * 2, 0, 99);
+                else if (i == 3) p->feedback = (uint8_t)clamp((int)p->feedback + d, 0, 7);
+            } else {
+                if (i == 0) p->algorithm = (uint8_t)clamp((int)p->algorithm + d, 0, 31);
+                else if (i == 1) p->feedback = (uint8_t)clamp((int)p->feedback + d, 0, 7);
+                else if (i == 2) p->op[1].level = (uint8_t)clamp((int)p->op[1].level + d * 2, 0, 99);
+                else if (i == 3) p->env_rel = (uint8_t)clamp((int)p->env_rel + d * 4, 0, 100);
+            }
+        } else {
+            if (i == 0) set.tone = (uint8_t)clamp((int)set.tone + d, 0, 3);
+            else if (i == 1) set.brill = (uint8_t)clamp((int)set.brill + d * 3, 0, 100);
+            else if (i == 2) { set.reso = (uint8_t)clamp((int)set.reso + d * 3, 0, 100); set.reso_on = (uint8_t)(set.reso > 0); }
+            else if (i == 3) set.layer = (uint8_t)clamp((int)set.layer + d * 5, 0, 100);
+            changed();
+        }
+        ui.active = i; ui.active_at = plat_ms(); ui.strip_q = -1; ui.full = 1;
+        return;
+    }
+    if (page == PG_FX) {
+        if (stage_fx_sub == 1u) {
+            /* 2/7 ROTARY / LESLIE */
+            organ_state_t *og = &stage_mix.slot[0].u.organ;
+            if (i == 0) {
+                int r = clamp((!og->p.rotary_on ? 0 : og->p.rotary_fast ? 2 : 1) + d, 0, 2);
+                og->p.rotary_on = (uint8_t)(r > 0); og->p.rotary_fast = (uint8_t)(r == 2);
+                og->rot_mod = og->p.rotary_fast ? 127u : 0u;
+            } else if (i == 1) {
+                og->p.drive = (uint8_t)clamp((int)og->p.drive + d * 2, 0, 100);
+            } else if (i == 2) {
+                int cur = og->rot_slow_dhz ? (int)og->rot_slow_dhz : 24;
+                og->rot_slow_dhz = (uint8_t)clamp(cur + d * 2, 5, 60);
+            } else if (i == 3) {
+                int cur = og->rot_fast_dhz ? (int)og->rot_fast_dhz : 70;
+                og->rot_fast_dhz = (uint8_t)clamp(cur + d * 2, 40, 100);
+            }
+        } else if (stage_fx_sub == 2u) {
+            /* 3/7 CHORUS */
+            if (i == 0) stage_fx.p.chorus_mix = (uint8_t)clamp((int)stage_fx.p.chorus_mix + d * 4, 0, 100);
+            else if (i == 1) stage_fx.p.chorus_rate = (uint8_t)clamp((int)stage_fx.p.chorus_rate + d * 4, 0, 100);
+            else if (i == 2) stage_fx.p.chorus_depth = (uint8_t)clamp((int)stage_fx.p.chorus_depth + d * 4, 0, 100);
+            else stage_fx.p.chorus_mix = d > 0 ? (stage_fx.p.chorus_mix ? stage_fx.p.chorus_mix : 35u) : d < 0 ? 0u : stage_fx.p.chorus_mix;
+        } else if (stage_fx_sub == 3u) {
+            /* 4/7 DELAY */
+            if (i == 0) stage_fx.p.delay_mix = (uint8_t)clamp((int)stage_fx.p.delay_mix + d * 4, 0, 100);
+            else if (i == 1) stage_fx.p.delay_time = (uint8_t)clamp((int)stage_fx.p.delay_time + d * 4, 0, 100);
+            else if (i == 2) stage_fx.p.delay_fb = (uint8_t)clamp((int)stage_fx.p.delay_fb + d * 4, 0, 95);
+            else stage_fx.p.delay_pingpong = d > 0 ? 1u : d < 0 ? 0u : stage_fx.p.delay_pingpong;
+        } else if (stage_fx_sub == 4u) {
+            /* 5/7 REVERB */
+            if (i == 0) {
+                stage_fx.p.reverb_mix = (uint8_t)clamp((int)stage_fx.p.reverb_mix + d * 4, 0, 100);
+                set.amount = stage_fx.p.reverb_mix; changed();
+            } else if (i == 1) {
+                stage_fx.p.reverb_size = (uint8_t)clamp((int)stage_fx.p.reverb_size + d * 4, 0, 100);
+                set.size = stage_fx.p.reverb_size; changed();
+            } else if (i == 2) {
+                stage_fx.p.reverb_damp = (uint8_t)clamp((int)stage_fx.p.reverb_damp + d * 4, 0, 100);
+            } else {
+                stage_fx.p.reverb_mix = d > 0 ? (stage_fx.p.reverb_mix ? stage_fx.p.reverb_mix : 15u) : d < 0 ? 0u : stage_fx.p.reverb_mix;
+                set.amount = stage_fx.p.reverb_mix; changed();
+            }
+        } else if (stage_fx_sub == 5u) {
+            /* 6/7 4-BAND EQ */
+            stage_fx.p.eq_gain[i] = (int8_t)clamp((int)stage_fx.p.eq_gain[i] + d, -12, 12);
+        } else if (stage_fx_sub == 6u) {
+            /* 7/7 MOD INSERT & LIMITER */
+            if (i == 0) stage_fx.p.mod_type = (uint8_t)clamp((int)stage_fx.p.mod_type + d, 0, 3);
+            else if (i == 1) stage_fx.p.mod_rate = (uint8_t)clamp((int)stage_fx.p.mod_rate + d * 4, 0, 100);
+            else if (i == 2) stage_fx.p.mod_depth = (uint8_t)clamp((int)stage_fx.p.mod_depth + d * 4, 0, 100);
+            else stage_fx.p.limiter_on = d > 0 ? 1u : d < 0 ? 0u : stage_fx.p.limiter_on;
+        } else {
+            /* 1/7 Main FX MIX overview */
+            if (i == 0) stage_fx.p.chorus_mix = (uint8_t)clamp((int)stage_fx.p.chorus_mix + d * 4, 0, 100);
+            else if (i == 1) stage_fx.p.delay_mix = (uint8_t)clamp((int)stage_fx.p.delay_mix + d * 4, 0, 100);
+            else if (i == 2) {
+                stage_fx.p.reverb_mix = (uint8_t)clamp((int)stage_fx.p.reverb_mix + d * 4, 0, 100);
+                set.amount = stage_fx.p.reverb_mix; changed();
+            } else stage_fx.p.limiter_on = d > 0 ? 1u : d < 0 ? 0u : stage_fx.p.limiter_on;
+        }
+        ui.active = i; ui.active_at = plat_ms(); ui.strip_q = -1; ui.full = 1;
+        return;
+    }
+    if (page == PG_SYSTEM) {
+        if (stage_sys_sub == 1u) {
+            if (i == 0) stage_bend_semis = (uint8_t)clamp((int)stage_bend_semis + d, 1, 12);
+            else if (i == 1) stage_mix.split_note = (uint8_t)clamp((int)stage_mix.split_note + d, 36, 96);
+            else if (i == 2) stage_mix.slot[0].transpose = (int8_t)clamp((int)stage_mix.slot[0].transpose + d, -24, 24);
+            else if (i == 3 && d != 0) {
+                stage_bend_semis = 2u;
+                stage_mix.split_note = 60u;
+                stage_mix.slot[0].transpose = 0;
+            }
+        } else {
+            if (i == 0) {
+                stage_ctrl.local_global = d > 0 ? 1u : d < 0 ? 0u : stage_ctrl.local_global;
+            } else if (i == 1) {
+                stage_setlist_set_brightness(&stage_setlist, (uint8_t)clamp((int)stage_setlist.led_brightness + d * 15, 25, 100));
+                stage_save_setlist();
+            } else if (i == 2) {
+                stage_fmdrum.use_pcm_sd = d > 0 ? 1u : d < 0 ? 0u : stage_fmdrum.use_pcm_sd;
+            } else if (i == 3) {
+                stage_setlist.ble_enabled = d > 0 ? 1u : d < 0 ? 0u : stage_setlist.ble_enabled;
+#if FM1B_BLE
+                plat_ble_enable(stage_setlist.ble_enabled);
+#endif
+                stage_save_setlist();
+            }
+        }
+        ui.active = i; ui.active_at = plat_ms(); ui.strip_q = -1; ui.full = 1;
+        return;
+    }
+#endif
     if (page == PG_PLAY) {
         static uint8_t *const P[4] = {&set.tone, &set.room, &set.amount, &set.bpm};
         v = P[i];
@@ -876,7 +1750,48 @@ static void pad_lit(int p, const uint8_t *c, int m)
 
 static void lights(uint32_t pads_held)
 {
-#if BOARD_SMK37
+#if SMK_NATIVE_STAGE
+    int p;
+    for (p = 0; p < 16; p++) {
+        uint8_t r = 0, g = 0, b = 0;
+        int held = (int)((pads_held >> p) & 1u);
+        if (stage_chord_pads && p < 8) {
+            r = held ? 255 : 90; g = held ? 220 : 40; b = 220;
+        } else if (stage_pad_mode == 1u) {
+            int sel = (p == (int)(stage_fmdrum.last_piece & 15u));
+            r = held ? 255 : sel ? 60 : 12;
+            g = held ? 230 : sel ? 170 : 65;
+            b = held ? 255 : sel ? 255 : 150;
+        } else if (stage_pad_mode == 2u) {
+            r = held ? 255 : (p < 4 ? 20 : 150);
+            g = held ? 255 : (p < 4 ? 190 : 110);
+            b = held ? 255 : (p < 4 ? 80 : 25);
+        } else {
+            stage_setlist_pad_rgb(&stage_setlist, p, held || p == (int)stage_setlist.active_slot, &r, &g, &b);
+        }
+        plat_pad_rgb(p, r, g, b);
+        ui.pad_rgb[p] = (uint32_t)r << 16 | (uint32_t)g << 8 | b;
+    }
+    {
+        uint32_t lb = 0;
+        if (ui.page == PG_STAGE) lb |= 1u << B_HOME;
+        if (ui.page == PG_PARA)  lb |= 1u << B_EDIT;
+        if (ui.page == PG_FX)    lb |= 1u << B_FX;
+        if (ui.page == PG_SYSTEM) lb |= 1u << B_GLO;
+        if (stage_mix.mode == PERF_LAYER || stage_mix.mode == PERF_SPLIT) lb |= 1u << B_SEL;
+        if (stage_chord_pads) lb |= 1u << B_ENV;
+        if (stage_arp.enabled) lb |= 1u << B_ARP;
+        if (stage_pad_mode > 0u) lb |= 1u << B_SEQ;
+        if (stage_arr.running) lb |= LED_PLAY_GREEN;
+        if (ui.pd_latch[PD_SUS]) lb |= 1u << B_REC;
+        if (stage_setlist.ble_enabled) lb |= 1u << B_SAVE;
+        if (set.octave < 0) lb |= 1u << B_OCTDN;
+        if (set.octave > 0) lb |= 1u << B_OCTUP;
+        ui.lit = lb;
+        plat_lights(lb, 0, 0, 0, 0);
+    }
+    return;
+#elif BOARD_SMK37
     /* the voices amber (dim) and bright gold (the one chosen); the presets: empty a pale warm grey, filled a brighter
      * one, the one chosen warm ivory. A pad held is bright. (Little blue: the LEDs turn warm tones cold,
      * design/DESIGN.md.) The pad light sets each level's brightest channel: the chosen pad at 45..100 %, the dim
@@ -975,20 +1890,122 @@ static void pads_input(void)
             ui.pads_down |= b;
             ui.pads_done &= ~b;
             ui.pad_at[p] = now;
-            if (p < SLOT_PAD0) {
+#if SMK_NATIVE_STAGE
+            if (stage_chord_pads && p < 8) {
+                chord_pad_press(&stage_arr.chord, p);
+                app_say("CHORD PAD", chord_qual_name(stage_arr.chord.qual));
+                ui.pads_done |= b;
+                ui.full = 1;
+            } else if (stage_pad_mode == 1u) {
+                fmdrum_trigger_piece(&stage_fmdrum, p, 115);
+                ui.pads_done |= b;
+                if (ui.page == PG_STAGE || ui.page == PG_PARA) ui.full = 1;
+            } else if (stage_pad_mode == 2u) {
+                if (p < 4) arranger_request_section(&stage_arr, (sty_section_t)p);
+                else if (p == 4) arranger_request_section(&stage_arr, STY_SEC_FILL);
+                else if (p == 5) arranger_start(&stage_arr, 1);
+                else if (p == 6) arranger_request_section(&stage_arr, STY_SEC_ENDING);
+                else if (p == 7) arranger_stop(&stage_arr);
+                else fmdrum_trigger_piece(&stage_fmdrum, p, 110);
+                app_say("ARRANGER", p < 4 ? "VARIATION" : p == 4 ? "FILL" : p == 7 ? "STOP" : "SECTION");
+                ui.pads_done |= b;
+                ui.full = 1;
+            }
+            /* Setlist RGB mode (stage_pad_mode == 0): handled on hold (>=1s = SAVE) or release (<1s = RECALL) */
+#else
+            if (stage_pad_mode == 1u) {
+                fmdrum_trigger_piece(&stage_fmdrum, p, 115);
+                ui.pads_done |= b;
+                if (ui.page == PG_STAGE) ui.full = 1;
+            } else if (stage_pad_mode == 2u) {
+                const setlist_slot_t *slp = &stage_setlist.slot[p];
+                if (slp->used) {
+                    stage_setlist.active_slot = (uint8_t)p;
+                    if (slp->eng_a != ENG_SAMPLER) erk_all_off();
+                    stage_mix_set_mode(&stage_mix, (stage_perf_mode_t)slp->perf_mode, slp->split_note);
+                    stage_mix_set_slot(&stage_mix, 0, (stage_eng_t)slp->eng_a, slp->preset_a, 1);
+                    if (slp->eng_b != ENG_NONE)
+                        stage_mix_set_slot(&stage_mix, 1, (stage_eng_t)slp->eng_b, slp->preset_b, 1);
+                    app_say("SETLIST", slp->name);
+                    ui.full = 1;
+                }
+                ui.pads_done |= b;
+            } else if (p < SLOT_PAD0) {
                 voice_select(p);
                 ui.pads_done |= b;
             }
+#endif
         }
         if (!(ui.pads_down & b))
             continue;
         if ((held & b) && !(ui.pads_done & b) && now - ui.pad_at[p] >= LONG_MS) {
+#if SMK_NATIVE_STAGE
+            if (stage_pad_mode == 0u && !stage_chord_pads) {
+                setlist_slot_t ns;
+                int ea = (int)stage_mix.slot[0].eng, eb = (int)stage_mix.slot[1].eng;
+                char nb[12];
+                memset(&ns, 0, sizeof ns);
+                ns.used = 1u;
+                ns.cat = (ea == ENG_ORGAN) ? CAT_ORGAN : (ea == ENG_FM) ? CAT_FM_EP : (ea == ENG_VA) ? CAT_VA_SYNTH : CAT_PIANO;
+                if (stage_mix.mode == PERF_LAYER || stage_mix.mode == PERF_SPLIT) ns.cat = CAT_SPLIT;
+                ns.perf_mode = (uint8_t)stage_mix.mode;
+                ns.split_note = stage_mix.split_note;
+                ns.eng_a = (uint8_t)ea;
+                ns.preset_a = (ea >= 1 && ea <= 5) ? stage_preset_idx[ea] : 0u;
+                ns.vol_a = stage_mix.slot[0].volume;
+                ns.eng_b = (uint8_t)eb;
+                ns.preset_b = (eb >= 1 && eb <= 4) ? stage_preset_b_idx[eb] : 0u;
+                ns.vol_b = stage_mix.slot[1].volume;
+                ns.local_override = -1;
+                ns.name[0] = 0; cat_s(ns.name, "PAD "); itoa_s(p + 1, nb); cat_s(ns.name, nb);
+                stage_setlist_save_slot(&stage_setlist, (uint8_t)p, &ns);
+                stage_setlist.active_slot = (uint8_t)p;
+                stage_save_setlist();
+                user_patch_capture_slot(&stage_mix, &stage_fx, 0, ns.name, &stage_upatches.p[p]);
+                stage_upatches.p[p].reserved = 0xA5u;
+                stage_save_upatches();
+                app_say("SAVED", ns.name);
+                ui.full = 1;
+            }
+#else
             slot_save(p - SLOT_PAD0);         /* held a second: the sound into the preset */
+#endif
             ui.pads_done |= b;
         }
         if (!(held & b)) {                    /* let go (or a tap over before we looked) */
-            if (!(ui.pads_done & b))
+            if (!(ui.pads_done & b)) {
+#if SMK_NATIVE_STAGE
+                if (stage_pad_mode == 0u && !stage_chord_pads) {
+                    const setlist_slot_t *slp = &stage_setlist.slot[p];
+                    if (slp->used) {
+                        stage_setlist.active_slot = (uint8_t)p;
+                        if (slp->eng_a != ENG_SAMPLER) erk_all_off();
+                        if (slp->eng_a == ENG_ORGAN) {
+                            stage_fx.p.reverb_mix = 0u;
+                            stage_fx_clear(&stage_fx);
+                        }
+                        stage_mix_set_mode(&stage_mix, (stage_perf_mode_t)slp->perf_mode, slp->split_note);
+                        if (stage_upatches.p[p].used && stage_upatches.p[p].reserved == 0xA5u &&
+                            stage_upatches.p[p].eng == slp->eng_a) {
+                            user_patch_apply_slot(&stage_mix, &stage_fx, 0, &stage_upatches.p[p], 1);
+                        } else {
+                            stage_mix_set_slot(&stage_mix, 0, (stage_eng_t)slp->eng_a, slp->preset_a, 1);
+                        }
+                        if (slp->eng_a >= 1u && slp->eng_a <= 5u) stage_preset_idx[slp->eng_a] = slp->preset_a;
+                        if (slp->eng_b != ENG_NONE) {
+                            stage_mix_set_slot(&stage_mix, 1, (stage_eng_t)slp->eng_b, slp->preset_b, 1);
+                            if (slp->eng_b >= 1u && slp->eng_b <= 4u) stage_preset_b_idx[slp->eng_b] = slp->preset_b;
+                        }
+                        app_say("SETLIST", slp->name);
+                        ui.full = 1;
+                    } else {
+                        app_say("EMPTY PAD", "HOLD 1S SAVE");
+                    }
+                }
+#else
                 slot_recall(p - SLOT_PAD0);
+#endif
+            }
             ui.pads_down &= ~b;
         }
     }
@@ -1060,10 +2077,53 @@ static void cc_controls(uint32_t now)
     int i;
     for (i = 0; i < 3; i++) {
         int32_t e = plat_enc(ENC[i]);
-        int v = clamp(cc.knob[i] + (int)e * 2, 0, 127);
-        if (e && v != cc.knob[i]) {
-            cc.knob[i] = v;
-            midi_out(0xB0u, CC_KNOB[i], (uint32_t)v);
+        if (!e) continue;
+#if SMK_NATIVE_STAGE
+        /* On Organ Drawbar screen, K6/K7/K8 directly edit Drawbars 5, 6, 7 (2-2/3', 2', 1-3/5') alongside K1..K4! */
+        if (ui.page == PG_PARA && stage_pad_mode != 1u && stage_mix.slot[0].eng == ENG_ORGAN && (stage_para_sub == 1u || stage_para_sub == 2u)) {
+            static const char *const DBN[3] = {"DB5 2-2/3'", "DB6 2'", "DB7 1-3/5'"};
+            int db_idx = 4 + i; /* K6->DB5(4), K7->DB6(5), K8->DB7(6) */
+            int nv = clamp((int)stage_mix.slot[0].u.organ.p.drawbar[db_idx] + (int)e, 0, 8);
+            char nb[8];
+            organ_set_drawbar(&stage_mix.slot[0].u.organ, db_idx, nv);
+            itoa_s(nv, nb);
+            app_say(DBN[i], nb);
+            ui.full = 1;
+            continue;
+        }
+        if (stage_ctrl.knob_mode == KNOB_MODE_ENGINE) {
+            /* Global muscle-memory knobs: K6 = BPM, K7 = Slot B Volume, K8 = Master Reverb */
+            char nb[12];
+            if (i == 0) {
+                int bpm = clamp((int)stage_arr.bpm + (int)e * 2, 40, 220);
+                arranger_set_bpm(&stage_arr, (uint8_t)bpm);
+                stage_arp.bpm = (uint8_t)bpm;
+                set.bpm = (uint8_t)bpm;
+                itoa_s(bpm, nb);
+                app_say("BPM", nb);
+            } else if (i == 1) {
+                int vb = clamp((int)stage_mix.slot[1].volume + (int)e * 4, 0, 127);
+                stage_mix_set_volume(&stage_mix, 1, (uint8_t)vb);
+                itoa_s(vb, nb);
+                app_say("SLOT B VOL", nb);
+            } else {
+                int rv = clamp((int)stage_fx.p.reverb_mix + (int)e * 4, 0, 100);
+                stage_fx.p.reverb_mix = (uint8_t)rv;
+                set.amount = (uint8_t)rv;
+                changed();
+                itoa_s(rv, nb); cat_s(nb, "%");
+                app_say("REVERB", nb);
+            }
+            ui.full = 1;
+            continue;
+        }
+#endif
+        {
+            int v = clamp(cc.knob[i] + (int)e * 2, 0, 127);
+            if (v != cc.knob[i]) {
+                cc.knob[i] = v;
+                midi_out(0xB0u, CC_KNOB[i], (uint32_t)v);
+            }
         }
     }
     for (i = 0; i < 4; i++) {
@@ -1084,8 +2144,26 @@ static void cc_controls(uint32_t now)
         }
         d = v - cc.fad[i];
         if (d >= 2 || d <= -2 || v == 0 || v == 127 || now - cc.cand_at[i] >= 40u) {
+            uint8_t picked = 0;
             cc.fad[i] = v;
             midi_out(0xB0u, CC_FADER[i], (uint32_t)v);
+            if (stage_ctrl_fader_input(&stage_ctrl, i, v, &picked)) {
+                if (stage_ctrl.fader_bank == FADER_BANK_MIXER && i < STAGE_NSLOTS) {
+                    stage_mix_set_volume(&stage_mix, i, picked);
+                } else if (stage_ctrl.fader_bank == FADER_BANK_FX) {
+                    uint8_t pct = (uint8_t)((picked * 100u) / 127u);
+                    if (i == 0) stage_fx.p.chorus_mix = pct;
+                    else if (i == 1) stage_fx.p.delay_mix = pct;
+#ifndef PLAT_HOST
+                    else if (i == 2) { stage_fx.p.reverb_mix = pct; set.amount = pct; erk_set_room(set.room, (int)set.size * 327, 0); }
+#else
+                    else if (i == 2) { stage_fx.p.reverb_mix = pct; set.amount = pct; erk_set_room(set.room, (int)set.size * 327, (int)pct * 327); }
+#endif
+                    else if (i == 3) stage_fx.p.mod_depth = pct;
+                } else if (stage_ctrl.fader_bank == FADER_BANK_DRAWBARS && stage_mix.slot[0].eng == ENG_ORGAN) {
+                    organ_set_drawbar(&stage_mix.slot[0].u.organ, i, (int)(picked * 8 / 127));
+                }
+            }
         }
     }
 }
@@ -1119,6 +2197,190 @@ static void input(void)
         changed();
         ui.oct_q = -99;
     }
+#if SMK_NATIVE_STAGE
+    if (down & (1u << B_HOME)) {
+        if (ui.page == PG_STAGE && (stage_mix.mode == PERF_LAYER || stage_mix.mode == PERF_SPLIT)) {
+            stage_edit_slot = (uint8_t)!stage_edit_slot;
+            app_say("EDITING", stage_edit_slot ? "SLOT B" : "SLOT A");
+            ui.full = 1;
+        } else {
+            page_set(PG_STAGE);
+        }
+        ui.home_at = now;
+    }
+    if (down & (1u << B_EDIT)) {
+        if (ui.page == PG_PARA) {
+            uint8_t nsub = (stage_pad_mode == 1u) ? 2u :
+                           (stage_mix.slot[0].eng == ENG_ORGAN) ? 4u :
+                           (stage_mix.slot[0].eng == ENG_FM) ? 4u :
+                           (stage_mix.slot[0].eng == ENG_VA) ? 8u : 1u;
+            stage_para_sub = (uint8_t)((stage_para_sub + 1u) % nsub);
+            ui.full = 1;
+        } else {
+            stage_para_sub = 0u;
+            page_set(PG_PARA);
+        }
+        stage_para_at = now;
+        stage_para_saved = 0u;
+    }
+    if ((btn & (1u << B_EDIT)) && !stage_para_saved && stage_pad_mode == 1u && now - stage_para_at >= LONG_MS) {
+        stage_save_fmdrum();
+        app_say("SAVED", "FM DRUM KIT");
+        stage_para_saved = 1u;
+    }
+    if (down & (1u << B_FX)) {
+        if (ui.page == PG_FX) {
+            stage_fx_sub = (uint8_t)((stage_fx_sub + 1u) % 7u);
+            ui.full = 1;
+        } else {
+            stage_fx_sub = 0u;
+            page_set(PG_FX);
+        }
+        ui.save_at = now; ui.save_done = 0;
+    }
+    if ((btn & (1u << B_FX)) && !ui.save_done && now - ui.save_at > 600u) {
+        ev_put(EV_ALL_OFF, 0);
+        app_say("PANIC", "ALL NOTES OFF");
+        ui.save_done = 1;
+    }
+    if (down & (1u << B_GLO)) {
+        if (ui.page == PG_SYSTEM) {
+            stage_sys_sub = (uint8_t)((stage_sys_sub + 1u) % 3u);
+            ui.full = 1;
+        } else {
+            stage_sys_sub = 0u;
+            page_set(PG_SYSTEM);
+        }
+    }
+    if (down & (1u << B_SEL)) { /* SCALE held + key = Split Learn; short tap = cycle Single/Layer/Split */
+        stage_split_learn = 1u;
+        stage_split_set = 0u;
+    }
+    if (up & (1u << B_SEL)) {
+        stage_split_learn = 0u;
+        if (!stage_split_set) {
+            int nm = (stage_mix.mode + 1) % 3;
+            stage_mix_set_mode(&stage_mix, (stage_perf_mode_t)nm, stage_mix.split_note);
+            if ((nm == PERF_LAYER || nm == PERF_SPLIT) && stage_mix.slot[1].eng == ENG_NONE)
+                stage_mix_set_slot(&stage_mix, 1, ENG_VA, 0, 1);
+            if (nm == PERF_SINGLE) stage_edit_slot = 0u;
+            app_say("MODE", stage_mode_name(stage_mix.mode));
+            ui.full = 1;
+        }
+    }
+    if (down & (1u << B_ENV)) { /* CHORD -> toggle Chord Pads */
+        stage_chord_pads = (uint8_t)!stage_chord_pads;
+        app_say("CHORD PADS", stage_chord_pads ? "ON (PADS 1-8)" : "OFF");
+        ui.full = 1;
+    }
+    if (down & (1u << B_ARP)) { /* ARP -> toggle Arpeggiator */
+        arp_set_enabled(&stage_arp, !stage_arp.enabled);
+        app_say("ARPEGGIATOR", stage_arp.enabled ? "ON" : "OFF");
+        ui.full = 1;
+    }
+    if (down & (1u << B_LFO)) { /* NOTE REPEAT -> cycle Arp mode */
+        static const char *const AN[5] = {"UP", "DOWN", "UP/DN", "RAND", "CHORD"};
+        stage_arp.mode = (arp_mode_t)((stage_arp.mode + 1) % 5);
+        app_say("ARP MODE", AN[stage_arp.mode]);
+    }
+    if (down & (1u << B_SEQ)) { /* SEQ -> cycle 16 Pads mode: Setlist / FM Drums / Arranger */
+        static const char *const PM[3] = {"SETLIST RGB", "FM DRUM KIT", "ARRANGER"};
+        stage_pad_mode = (uint8_t)((stage_pad_mode + 1u) % 3u);
+        stage_chord_pads = 0u;
+        app_say("PADS MODE", PM[stage_pad_mode]);
+        ui.full = 1;
+    }
+    if (down & (1u << B_PLAY)) { /* SEQ PLAY -> Arranger (in Arranger mode) OR Overdub MIDI Looper Play/Stop */
+        if (stage_pad_mode == 2u) {
+            if (stage_arr.running) arranger_stop(&stage_arr);
+            else arranger_start(&stage_arr, 0);
+            app_say("ARRANGER", stage_arr.running ? "PLAYING" : "STOPPED");
+        } else {
+            seq_lite_play(&stage_seq, !stage_seq.playing);
+            app_say("LOOPER", stage_seq.playing ? "PLAYING" : "STOPPED");
+        }
+        ui.full = 1;
+    }
+    if (down & (1u << B_REC)) { /* SEQ REC -> Overdub Looper REC toggle (hold >0.8s = Undo / Clear) */
+        if (stage_pad_mode == 2u) {
+            ui.pd_latch[PD_SUS] = (uint8_t)!ui.pd_latch[PD_SUS];
+            pedals_send();
+            app_say("SUSTAIN", ui.pd_latch[PD_SUS] ? "ON" : "OFF");
+        } else {
+            char lb[12];
+            seq_lite_record(&stage_seq, !stage_seq.recording);
+            if (stage_seq.recording) {
+                lb[0] = 'L'; itoa_s((int)stage_seq.cur_layer, lb + 1);
+                app_say("OVERDUB REC", lb);
+            } else {
+                app_say("LOOPER", "OVERDUB OFF");
+            }
+        }
+        ui.rec_at = now; ui.rec_undone = 0u;
+        ui.full = 1;
+    }
+    if ((btn & (1u << B_REC)) && !ui.rec_undone && stage_pad_mode != 2u && now - ui.rec_at >= 800u) {
+        if (stage_seq.cur_layer > 0u) {
+            seq_lite_undo(&stage_seq);
+            app_say("LOOPER", "UNDO LAYER");
+        } else {
+            seq_lite_clear(&stage_seq);
+            app_say("LOOPER", "CLEARED");
+        }
+        ui.rec_undone = 1u;
+        ui.full = 1;
+    }
+    if (down & (1u << B_SAVE)) { /* BT -> toggle Bluetooth MIDI On/Off & save */
+        stage_setlist.ble_enabled = (uint8_t)!stage_setlist.ble_enabled;
+#if FM1B_BLE
+        plat_ble_enable(stage_setlist.ble_enabled);
+#endif
+        stage_save_setlist();
+        app_say("BLE MIDI", stage_setlist.ble_enabled ? "ON" : "OFF");
+        ui.full = 1;
+    }
+    ui.btn = btn;
+    if (syx_ui_dirty) {
+        uint8_t d = syx_ui_dirty;
+        syx_ui_dirty = 0u;
+        ui.head_q = -1;
+        ui.full = 1;
+        if (d == 2u) {
+            static const char *const NN[12] = {"C","C#","D","Eb","E","F","F#","G","Ab","A","Bb","B"};
+            char sb[12], ob[6];
+            int sn = stage_mix.split_note;
+            sb[0] = 0; cat_s(sb, NN[sn % 12]); itoa_s(sn / 12 - 1, ob); cat_s(sb, ob);
+            app_say("SPLIT AT", sb);
+        } else {
+            app_say("STAGE", stage_eng_short((uint8_t)stage_mix.slot[0].eng));
+        }
+    }
+    /* Live chord ring auto-refresh when played chord changes */
+    {
+        uint8_t sig = (uint8_t)((stage_arr.chord.root & 0x0Fu) | ((stage_arr.chord.qual & 0x0Fu) << 4));
+        if (sig != stage_chord_sig) {
+            stage_chord_sig = sig;
+            if (ui.page == PG_STAGE) ui.full = 1;
+        }
+    }
+    {   /* < >: instant Prev/Next Preset; FADER BANK: Soft Takeover bank; KNOB BANK: Knob Latch */
+        uint32_t sb = plat_smk_buttons(), sd = sb & ~ui.sbtn;
+        if (sd & (1u << SB_LEFT))  knob_turn(PG_STAGE, 1, -1);
+        if (sd & (1u << SB_RIGHT)) knob_turn(PG_STAGE, 1, +1);
+        if (sd & (1u << SB_FADER_BANK)) {
+            stage_ctrl_set_fader_bank(&stage_ctrl, (stage_fader_bank_t)((stage_ctrl.fader_bank + 1) % FADER_NBANKS));
+            app_say("FADER BANK", stage_fbank_name(stage_ctrl.fader_bank));
+            ui.full = 1;
+        }
+        if (sd & (1u << SB_KNOB_BANK)) {
+            stage_knob_mode_t nm = stage_ctrl.knob_mode == KNOB_MODE_ENGINE ? KNOB_MODE_MIDI_CC : KNOB_MODE_ENGINE;
+            stage_ctrl_set_knob_latch(&stage_ctrl, nm);
+            app_say("KNOB LATCH", nm == KNOB_MODE_MIDI_CC ? "MIDI CC" : "ENGINE");
+            ui.full = 1;
+        }
+        ui.sbtn = sb;
+    }
+#else
     if (down & (1u << B_HOME)) {
         page_set(PG_PLAY);
         ui.home_at = now;
@@ -1159,18 +2421,60 @@ static void input(void)
         ev_put(EV_ALL_OFF, 0);
     ui.btn = btn;
 #if BOARD_SMK37
-    {                                         /* < >: the pages */
+    if (syx_ui_dirty) {
+        uint8_t d = syx_ui_dirty;
+        syx_ui_dirty = 0u;
+        ui.head_q = -1;
+        ui.full = 1;
+        if (d == 2u) {
+            static const char *const NN[12] = {"C","C#","D","Eb","E","F","F#","G","Ab","A","Bb","B"};
+            char sb[12], ob[6];
+            int sn = stage_mix.split_note;
+            sb[0] = 0; cat_s(sb, NN[sn % 12]); itoa_s(sn / 12 - 1, ob); cat_s(sb, ob);
+            app_say("SPLIT AT", sb);
+        } else {
+            app_say("STAGE", stage_eng_short((uint8_t)stage_mix.slot[0].eng));
+        }
+    }
+    /* Live chord ring auto-refresh when played chord changes */
+    {
+        uint8_t sig = (uint8_t)((stage_arr.chord.root & 0x0Fu) | ((stage_arr.chord.qual & 0x0Fu) << 4));
+        if (sig != stage_chord_sig) {
+            stage_chord_sig = sig;
+            if (ui.page == PG_STAGE) ui.full = 1;
+        }
+    }
+    {                                         /* < >: pages; FADER BANK: Soft Takeover bank; KNOB BANK: Knob Latch */
         uint32_t sb = plat_smk_buttons(), sd = sb & ~ui.sbtn;
         if (sd & (1u << SB_LEFT))
             page_set(ui.page - 1);
         if (sd & (1u << SB_RIGHT))
             page_set(ui.page + 1);
+        if (sd & (1u << SB_FADER_BANK)) {
+            stage_ctrl_set_fader_bank(&stage_ctrl, (stage_fader_bank_t)((stage_ctrl.fader_bank + 1) % FADER_NBANKS));
+            app_say("FADER BANK", stage_fbank_name(stage_ctrl.fader_bank));
+        }
+        if (sd & (1u << SB_KNOB_BANK)) {
+            stage_knob_mode_t nm = stage_ctrl.knob_mode == KNOB_MODE_ENGINE ? KNOB_MODE_MIDI_CC : KNOB_MODE_ENGINE;
+            stage_ctrl_set_knob_latch(&stage_ctrl, nm);
+            app_say("KNOB LATCH", nm == KNOB_MODE_MIDI_CC ? "MIDI CC" : "ENGINE");
+        }
         ui.sbtn = sb;
     }
 #endif
-    for (i = 0; i < 4; i++)                   /* K1..K4 (the FM-1's KNOB 1..4): the page's four knobs */
-        if ((e = plat_enc(EN_K1 + i)) != 0)
+#endif
+    for (i = 0; i < 4; i++) {                 /* K1..K4 (the FM-1's KNOB 1..4): the page's four knobs */
+        if ((e = plat_enc(EN_K1 + i)) != 0) {
+#if BOARD_SMK37
+            uint8_t ccn = 0, ccv = 0;
+            if (stage_ctrl_knob_delta(&stage_ctrl, i, (int)e, &ccn, &ccv)) {
+                midi_out(0xB0u, ccn, ccv);
+                continue;
+            }
+#endif
             knob_turn(ui.page, i, e);
+        }
+    }
 #if BOARD_SMK37
     cc_controls(now);                         /* K6..K8 and the faders: MIDI CC out */
 #else
@@ -1202,8 +2506,8 @@ static void input(void)
 
 void app_input_only(void) { input(); }
 
-/* ---------------------------------------------------------------- drawing the pages */
-static void draw_header(void)
+/* ---------------------------------------------------------------- drawing the pages (banded RGB565) */
+static void draw_header_band(void)
 {
     restore(0, RULE_Y);
     if (ui.msg_until && plat_ms() < ui.msg_until) {
@@ -1222,15 +2526,31 @@ static void draw_header(void)
         cat_s(t, n);
         header_text(t, 0);
     } else if (ui.page == PG_PLAY) {
+#if BOARD_SMK37
+        if (stage_mix.slot[0].eng != ENG_SAMPLER) {
+            int e = (int)stage_mix.slot[0].eng;
+            int pi = (int)stage_preset_idx[e >= 1 && e <= 5 ? e : 1];
+            const char *pn = (e == ENG_ORGAN) ? organ_preset_name(pi) : (e == ENG_FM) ? fm_preset_name(pi) : (e == ENG_EP) ? ep_preset_name(pi) : va_preset_name(pi);
+            header_text(stage_eng_short((uint8_t)e), pn);
+        } else
+#endif
         header_text(TONE_NAME[set.tone], ui.pd_latch[PD_SUS] ? "SUSTAIN ON" : ROOM_NAME[set.room]);
     } else {
+#if BOARD_SMK37
+        static const char *const TITLE[NPAGES] = {"", "TONE & TOUCH", "ROOM", "PAD LAYER", SETUP_TITLE, "ABOUT",
+                                                  "MASTER STAGE", "PARAMETERS", "FX & EQ", "SYSTEM"};
+        header_text(TITLE[ui.page], 0);
+        if (ui.page <= PG_ABOUT)
+            page_dots(5, ui.page - 1);
+#else
         static const char *const TITLE[NPAGES] = {"", "TONE & TOUCH", "ROOM", "PAD LAYER", SETUP_TITLE, "ABOUT"};
         header_text(TITLE[ui.page], 0);
         page_dots(NPAGES - 1, ui.page - 1);
+#endif
     }
 }
 
-static void draw_strip(void)
+static void draw_strip_band(void)
 {
     knob_t k[4];
     restore(STRIP_Y + 1, SH);
@@ -1249,95 +2569,206 @@ static float lvl_of(int note)
     return g > 1 ? 1 : g;
 }
 
-static void draw_play(int force)
-{
-    float lvl[37], sus = erk_sus_q15 / 32767.0f, sost = au.sost_now ? 1.0f : 0.0f, una = erk_soft_q15 / 32767.0f;
+/* cached per-frame play state so banded callbacks don't recompute key levels 15 times */
+static struct {
+    float lvl[37], sus, sost, una;
     uint8_t held[37];
+} play_b;
+
+static void draw_play_strings_band(void)
+{
+    restore(RULE_Y, 151);                     /* (from the rule down: the treble strings' glow reaches row 26) */
+    dampers(play_b.lvl, play_b.held, play_b.sus);
+    lit_strings(play_b.lvl);
+    keyboard(play_b.lvl, play_b.held);
+}
+
+static void draw_play_pedals_band(void)
+{
+    char r[24], t[4];
+    restore(151, STRIP_Y - 1);
+    pedals(play_b.sus, play_b.sost, play_b.una > 0.5f ? 1.0f : play_b.una);
+    text(26, PEDAL_Y - 7, &F_DYN17, dynamic_mark(au.last_vel ? (int)au.last_vel : 64), GOLD, 0, 'l', 1.0f);
+    r[0] = 'C';
+    itoa_s(3 + set.octave, r + 1);
+    cat_s(r, " \x80 C");
+    itoa_s(6 + set.octave, t);
+    cat_s(r, t);
+    text(214, PEDAL_Y - 2, &F_TEXT11, r, IVORY_DIM, 0, 'r', 1.0f);
+}
+
+static void draw_play_full_band(void)
+{
+    restore(0, SH);
+    draw_header_band();
+    draw_play_strings_band();
+    draw_play_pedals_band();
+    draw_strip_band();
+}
+
+static void draw_subpage_full_band(void)
+{
+    restore(0, SH);
+    if (ui.page == PG_TONE)
+        tone_page(set.curve, au.last_vel ? (int)au.last_vel : 88);
+    else if (ui.page == PG_ROOM)
+        room_page(set.room, set.size / 100.0f, set.amount / 100.0f, set.width / 100.0f);
+    else if (ui.page == PG_LAYER)
+        layer_page();
+    else if (ui.page == PG_SETUP)
+        setup_page();
+    else if (ui.page == PG_ABOUT)
+        about_page();
+#if BOARD_SMK37
+    else if (ui.page == PG_STAGE) {
+        if (stage_pad_mode == 1u)
+            stage_page_fmdrum(&stage_fmdrum);
+        else
+            stage_page_main(&stage_mix, &stage_ctrl, &stage_arr, &stage_setlist);
+    } else if (ui.page == PG_PARA)
+        stage_page_params(&stage_mix, &stage_fmdrum, (int)stage_pad_mode, set.tone, set.brill, set.reso, set.layer);
+    else if (ui.page == PG_FX)
+        stage_page_fx(&stage_fx);
+    else if (ui.page == PG_SYSTEM)
+        stage_page_system(sd_spi_ready(), &stage_ctrl, &stage_setlist, &stage_fx, &stage_fmdrum);
+#endif
+    draw_header_band();
+    draw_strip_band();
+}
+
+static void prep_play_state(int *strings_chg, int *pedals_chg, int force)
+{
     uint64_t kb;
     int i, chg = force;
+    play_b.sus = erk_sus_q15 / 32767.0f;
+    play_b.sost = au.sost_now ? 1.0f : 0.0f;
+    play_b.una = erk_soft_q15 / 32767.0f;
 #if BOARD_SMK37
     kb = plat_keybed();
 #else
     kb = (uint64_t)ui.fm_keys << 5;           /* F3 is the screen's sixth key */
 #endif
-    sus = sus < 0.25f ? 0 : sus > 0.9f ? 1 : sus;
+    play_b.sus = play_b.sus < 0.25f ? 0 : play_b.sus > 0.9f ? 1 : play_b.sus;
     for (i = 0; i < 37; i++) {
         int note = ui_note(i), q, d;
-        lvl[i] = lvl_of(note);
-        held[i] = (uint8_t)(kb >> i & 1u);
-        q = (int)(lvl[i] * 24);
+        play_b.lvl[i] = lvl_of(note);
+        play_b.held[i] = (uint8_t)(kb >> i & 1u);
+        q = (int)(play_b.lvl[i] * 24);
         d = note_sost(note);
-        if (q != ui.lv_q[i] || held[i] != ui.held_q[i] || d != ui.damp_q[i])
+        if (q != ui.lv_q[i] || play_b.held[i] != ui.held_q[i] || d != ui.damp_q[i])
             chg = 1;
         ui.lv_q[i] = (uint8_t)q;
-        ui.held_q[i] = held[i];
+        ui.held_q[i] = play_b.held[i];
         ui.damp_q[i] = (uint8_t)d;
     }
-    if ((int)(sus * 8) != ui.sus_q)
+    if ((int)(play_b.sus * 8) != ui.sus_q)
         chg = 1;
-    if (chg && (force || plat_ms() - ui.strings_at >= 33u)) {   /* the strings: ~30 frames a second at most */
+    *strings_chg = (chg && (force || plat_ms() - ui.strings_at >= 33u));
+    if (*strings_chg)
         ui.strings_at = plat_ms();
-        restore(RULE_Y, 151);                 /* (from the rule down: the treble strings' glow reaches row 26) */
-        dampers(lvl, held, sus);
-        lit_strings(lvl);
-        keyboard(lvl, held);
-    }
-    if (force || (int)(sus * 8) != ui.sus_q || (int)sost != ui.sost_q || (int)(una * 8) != ui.soft_q ||
-        (int)au.last_vel != ui.vel_q || set.octave != ui.oct_q) {
-        char r[24], t[4];
-        ui.sus_q = (int)(sus * 8);
-        ui.sost_q = (int)sost;
-        ui.soft_q = (int)(una * 8);
+    *pedals_chg = (force || (int)(play_b.sus * 8) != ui.sus_q || (int)play_b.sost != ui.sost_q ||
+                   (int)(play_b.una * 8) != ui.soft_q || (int)au.last_vel != ui.vel_q || set.octave != ui.oct_q);
+    if (*pedals_chg) {
+        ui.sus_q = (int)(play_b.sus * 8);
+        ui.sost_q = (int)play_b.sost;
+        ui.soft_q = (int)(play_b.una * 8);
         ui.vel_q = (int)au.last_vel;
         ui.oct_q = set.octave;
-        restore(151, STRIP_Y - 1);
-        pedals(sus, sost, una > 0.5f ? 1.0f : una);
-        text(26, PEDAL_Y - 7, &F_DYN17, dynamic_mark(au.last_vel ? (int)au.last_vel : 64), GOLD, 0, 'l', 1.0f);
-        r[0] = 'C';
-        itoa_s(3 + set.octave, r + 1);
-        cat_s(r, " \x80 C");
-        itoa_s(6 + set.octave, t);
-        cat_s(r, t);
-        text(214, PEDAL_Y - 2, &F_TEXT11, r, IVORY_DIM, 0, 'r', 1.0f);
     }
 }
 
 static void draw_page(void)
 {
+#if SMK_NATIVE_STAGE
+    int force = ui.full || ui.drawn_page != ui.page || ui.head_q < 0 || ui.strip_q < 0 ||
+                (ui.msg_until && plat_ms() >= ui.msg_until);
+    if (!force)
+        return;
+    ui.drawn_page = ui.page;
+    ui.head_q = ui.strip_q = 0;
+    ui.full = 0;
+    if (ui.msg_until && plat_ms() >= ui.msg_until)
+        ui.msg_until = 0;
+    {
+        int es = (stage_edit_slot && (stage_mix.mode == PERF_LAYER || stage_mix.mode == PERF_SPLIT)) ? 1 : 0;
+        int e = (int)stage_mix.slot[es].eng;
+        int pi = (int)(es ? stage_preset_b_idx[e >= 1 && e <= 5 ? e : 1] : stage_preset_idx[e >= 1 && e <= 5 ? e : 1]);
+        ms_ui.page = ui.page;
+        ms_ui.active = ui.active;
+        ms_ui.mix = &stage_mix;
+        ms_ui.ctrl = &stage_ctrl;
+        ms_ui.arr = &stage_arr;
+        ms_ui.sl = &stage_setlist;
+        ms_ui.fx = &stage_fx;
+        ms_ui.drum = &stage_fmdrum;
+        ms_ui.sd_ok = sd_spi_ready();
+        ms_ui.pad_mode = (int)stage_pad_mode;
+        ms_ui.chord_pads = (int)stage_chord_pads;
+        ms_ui.edit_slot = es;
+        ms_ui.fx_sub = (int)stage_fx_sub;
+        ms_ui.para_sub = (int)stage_para_sub;
+        ms_ui.sys_sub = (int)stage_sys_sub;
+        ms_ui.beat_pulse = (stage_arr.running || stage_arp.enabled) ? ((plat_ms() / 250u) & 1u) : 0;
+        ms_ui.octave = set.octave;
+        ms_ui.voices = (stage_mix.slot[0].eng == ENG_SAMPLER) ? erk_active() : stage_mix_active_voices(&stage_mix);
+        ms_ui.sustain_on = ui.pd_latch[PD_SUS] || au.sus_now >= 64;
+        ms_ui.arp_on = stage_arp.enabled;
+        ms_ui.preset_num = pi + 1;
+        ms_ui.piano_tone = set.tone; ms_ui.piano_brill = set.brill;
+        ms_ui.piano_reso = set.reso; ms_ui.piano_pad = set.layer;
+        ms_ui.preset_name = (e == ENG_ORGAN) ? organ_preset_name(pi) :
+                            (e == ENG_FM) ? fm_preset_name(pi) :
+                            (e == ENG_VA) ? va_preset_name(pi) :
+                            (e == ENG_EP) ? ep_preset_name(pi) :
+                            (pi == 1 ? "Bright" : pi == 2 ? "M1 Piano" : pi == 3 ? "Felt" : "Concert");
+        ms_ui.toast0 = (ui.msg_until && plat_ms() < ui.msg_until) ? ui.msg[0] : 0;
+        ms_ui.toast1 = (ui.msg_until && plat_ms() < ui.msg_until) ? ui.msg[1] : 0;
+        knobs_of(ui.page, ms_ui.k);
+        ms_render_screen(ms_page_cb);
+    }
+    return;
+#else
     int force = ui.full || ui.drawn_page != ui.page;
+    int do_head = ui.head_q < 0 || (ui.msg_until && plat_ms() >= ui.msg_until) ||
+                  (ui.debug && plat_ms() - ui.debug_drawn > 500u);
+    int do_strip = ui.strip_q < 0 || (ui.page == PG_ABOUT && plat_ms() - ui.debug_drawn > 500u);
     if (force) {
         art_load(ui.page == PG_PLAY ? &ART_PLAY : &ART_SET);
-        restore(0, SH);
         ui.drawn_page = ui.page;
-        ui.head_q = ui.strip_q = -1;
+        ui.head_q = ui.strip_q = 0;
         ui.full = 0;
-        if (ui.page == PG_TONE)
-            tone_page(set.curve, au.last_vel ? (int)au.last_vel : 88);
-        else if (ui.page == PG_ROOM)
-            room_page(set.room, set.size / 100.0f, set.amount / 100.0f, set.width / 100.0f);
-        else if (ui.page == PG_LAYER)
-            layer_page();
-        else if (ui.page == PG_SETUP)
-            setup_page();
-        else if (ui.page == PG_ABOUT)
-            about_page();
+        if (ui.msg_until && plat_ms() >= ui.msg_until)
+            ui.msg_until = 0;
+        ui.debug_drawn = plat_ms();
+        if (ui.page == PG_PLAY) {
+            int sc, pc;
+            prep_play_state(&sc, &pc, 1);
+            draw_bands(0, SH, draw_play_full_band);
+        } else {
+            draw_bands(0, SH, draw_subpage_full_band);
+        }
+        return;
     }
-    if (ui.head_q < 0 || (ui.msg_until && plat_ms() >= ui.msg_until) ||
-        (ui.debug && plat_ms() - ui.debug_drawn > 500u)) {
+    if (do_head) {
         if (ui.msg_until && plat_ms() >= ui.msg_until)
             ui.msg_until = 0;
         ui.debug_drawn = plat_ms();
         ui.head_q = 0;
-        draw_header();
+        draw_bands(0, RULE_Y, draw_header_band);
     }
-    if (ui.strip_q < 0 || (ui.page == PG_ABOUT && plat_ms() - ui.debug_drawn > 500u)) {
+    if (do_strip) {
         ui.strip_q = 0;
         ui.debug_drawn = plat_ms();
-        draw_strip();
+        draw_bands(STRIP_Y + 1, SH, draw_strip_band);
     }
-    if (ui.page == PG_PLAY)
-        draw_play(force);
-    else if (ui.page == PG_TONE && (int)au.last_vel != ui.vel_q) {
+    if (ui.page == PG_PLAY) {
+        int sc, pc;
+        prep_play_state(&sc, &pc, 0);
+        if (sc)
+            draw_bands(RULE_Y, 151, draw_play_strings_band);
+        if (pc)
+            draw_bands(151, STRIP_Y - 1, draw_play_pedals_band);
+    } else if (ui.page == PG_TONE && (int)au.last_vel != ui.vel_q) {
         ui.vel_q = (int)au.last_vel;
         ui.full = 1;                          /* the dot follows the last note: next frame */
     } else if (ui.page == PG_SETUP) {
@@ -1347,10 +2778,13 @@ static void draw_page(void)
             ui.full = 1;
         }
     }
-    flush();
+#endif
 }
 
 /* ---------------------------------------------------------------- boot */
+static int cur_boot_f;
+static void boot_band_cb(void) { boot_step(cur_boot_f); }
+
 static int ui_ready;
 static void ui_setup(void)
 {
@@ -1364,9 +2798,13 @@ static void ui_setup(void)
 void app_splash(void)
 {
     ui_setup();
+#if SMK_NATIVE_STAGE
+    ms_draw_boot(0);
+#else
     art_load(&ART_BOOT);
-    boot_step(0);
-    flush();
+    cur_boot_f = 0;
+    draw_bands(0, SH, boot_band_cb);
+#endif
 }
 
 void app_ui_init(void)
@@ -1380,6 +2818,9 @@ void app_ui_init(void)
 #endif
     ui.active = -1;
     ui.drawn_page = -1;
+#if SMK_NATIVE_STAGE
+    ui.page = PG_STAGE;                       /* SMK-37 boots straight into native Master Stage screen */
+#endif
     ui.full = 1;
     if (set.pad > SLOT_PAD0)
         ui.slot_sel = set.pad - SLOT_PAD0 - 1;
@@ -1406,8 +2847,12 @@ void app_frame(void)
                 f = BOOT_FRAMES - 1;
             if (f != ui.boot_frame) {
                 ui.boot_frame = f;
-                boot_step(f);
-                flush();
+#if SMK_NATIVE_STAGE
+                ms_draw_boot(f);
+#else
+                cur_boot_f = f;
+                draw_bands(0, SH, boot_band_cb);
+#endif
             }
             return;
         }

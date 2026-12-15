@@ -19,8 +19,8 @@ done
 BOARD=fm1 "$PY" base/tools/build.py app "$@"
 BOARD=smk37 "$PY" base/tools/build.py app --host
 BOARD=fm1 "$PY" base/tools/build.py app --host
-mkdir -p build/erik37
-rm -f build/erik37/*.fwsc
-cp app/build/smk37/*.fwsc app/build/smk37-elite/*.fwsc app/build/smk37-mke/*.fwsc build/erik37/
-for f in app/build/erik37*.fwsc; do cp "$f" "build/erik37/$(basename "$f" | sed 's/^erik37/erik37-fm1/')"; done
-(cd build/erik37 && sha256sum *.fwsc > SHA256SUMS && cat SHA256SUMS)
+mkdir -p build/masterstage
+rm -f build/masterstage/*.fwsc
+cp app/build/smk37/*.fwsc app/build/smk37-elite/*.fwsc app/build/smk37-mke/*.fwsc build/masterstage/
+for f in app/build/masterstage*.fwsc; do cp "$f" "build/masterstage/$(basename "$f" | sed 's/^masterstage/masterstage-fm1/')"; done
+(cd build/masterstage && sha256sum *.fwsc > SHA256SUMS && cat SHA256SUMS)

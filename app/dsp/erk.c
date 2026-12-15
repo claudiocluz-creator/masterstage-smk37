@@ -355,18 +355,20 @@ static void noise(int key, uint32_t lvl)
 static void release(voice *v)
 {
     uint32_t g;
-    if (v->flags & F_NODAMP) {
-        v->state = V_RING;                            /* no damper: rings on at its decay */
-        return;
-    }
+    /* Master Stage: all keys (including top treble) damp normally on note-off */
+    (void)F_NODAMP;
     v->state = V_REL;
     v->m = v->mr1;
     v->rblocks = 0;
     /* damper noise: louder for loud, still-ringing notes */
+#ifndef PLAT_HOST
+    (void)g;
+#else
     g = (uint32_t)gain_of(v);                         /* Q15 */
     g = ((uint32_t)st.rel_level * (9830u + ((22937u * isqrt(g << 15)) >> 15))) >> 15;
     g = (g * isqrt((uint32_t)v->amp << 15)) >> 15;
     noise(v->key, g);
+#endif
 }
 
 static int key_sost(int k) { return (int)(erk_sost_keys[k >> 5] >> (k & 31) & 1u); }
@@ -635,7 +637,12 @@ typedef struct {
     int16_t *ln;
     int32_t pos, len, lp, g;
 } comb;
-static int16_t res_buf[337 + 318 + 300 + 283 + 268 + 253 + 238 + 225 + 212 + 200 + 189 + 179];
+#if !defined(PLAT_HOST) && defined(__clang__)
+#define ERK_POOL __attribute__((section(".pool")))
+#else
+#define ERK_POOL
+#endif
+static int16_t res_buf[337 + 318 + 300 + 283 + 268 + 253 + 238 + 225 + 212 + 200 + 189 + 179] ERK_POOL;
 static comb res_c[NRES];
 static int32_t res_prev_l, res_prev_r;
 static int32_t ped;            /* Q15 smoothed pedal: the strings' feedback follows it */
@@ -686,8 +693,8 @@ static const uint16_t fdn_hall[NFDN] = {701, 811, 919, 1031, 1153, 1279, 1409, 1
 static const uint16_t fdn_cham[NFDN] = {433, 503, 571, 641, 709, 787, 877, 953};
 static const uint16_t ap_len[4] = {113, 167, 229, 317};
 #define PRE_MAX 662             /* 30 ms at 22.05 kHz */
-static int16_t fdn_buf[701 + 811 + 919 + 1031 + 1153 + 1279 + 1409 + 1543];
-static int16_t ap_buf[113 + 167 + 229 + 317], pre_buf[PRE_MAX];
+static int16_t fdn_buf[701 + 811 + 919 + 1031 + 1153 + 1279 + 1409 + 1543] ERK_POOL;
+static int16_t ap_buf[113 + 167 + 229 + 317] ERK_POOL, pre_buf[PRE_MAX] ERK_POOL;
 static int16_t *fdn_line[NFDN], *ap_line[4];
 static uint16_t fdn_n[NFDN], fdn_pos[NFDN], ap_pos[4], pre_pos, pre_n;
 static int32_t fdn_lp[NFDN], fdn_g[NFDN], fdn_keep, rev_prev_l, rev_prev_r, rev_on, rev_mix, rev_w;
@@ -939,9 +946,15 @@ static void voice_block(voice *v, int32_t *L, int32_t *R)
         int32_t gm = 32767, lvl;
         if (cfg.mode == ERK_HYBRID)                   /* the partials fade in as the attack fades out */
             gm = fade(1, (int32_t)v->blocks + 1 - HY_A);
+#ifndef PLAT_HOST
+        /* Sync algorithmic tail fadeout to the piano note's own envelope so it ends together */
+        gm = (gm * (int32_t)(v->env >> 15)) >> 15;
+        if (!v->nst && (int32_t)v->blocks > HY_B && (v->env >> 15) < 600)
+            gm = 0;
+#endif
         lvl = erkm_block(&v->mv, buf, gm, cfg.mode == ERK_MODELLED || v->blocks >= HY_MID);
         erk_st.partial_blocks += (uint64_t)v->mv.np;
-        if (!v->nst && (int32_t)v->blocks > HY_B && lvl < 2)
+        if (!v->nst && (int32_t)v->blocks > HY_B && (lvl < 2 || gm == 0))
             env = 0;                                  /* every partial has died away */
     }
 #endif
