@@ -24,12 +24,12 @@ def ok(c, what):
     bad += not c
 
 
-img = (B / "erik37.bin").stat().st_size
+img = (B / "masterstage.bin").stat().st_size
 ok(img <= 0x97400, f"the image ({img} B) fits the SMK-37 app slot (0x97400 = {0x97400} B), {0x97400 - img} B spare")
 ldr = (B / "loader" / "loader.dis").read_text()
 ok(re.search(r"\b0x9[dD]000\b|\b643072\b", ldr) is not None, "the update loader's listing carries the app end 0x9D000")
 ok(re.search(r"\b0x93000\b|\b602112\b", ldr) is None, "... and not the FM-1's 0x93000")
-dis = (B / "erik37.dis").read_text()
+dis = (B / "masterstage.dis").read_text()
 calls = [m for m in ("plat_data_erase", "plat_data_write") if re.search(r"call .*<" + m + r"\b", dis)]
 ok(not calls, "no write into the big data area (USRFLASH 0xC2000..0xEAFFF): " + (", ".join(calls) or "none"))
 fm = (ROOT / "base" / "bsp" / "boards" / "smk37" / "fm1_flash_map.h").read_text()

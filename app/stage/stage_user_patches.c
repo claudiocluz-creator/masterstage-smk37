@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MPL-2.0
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-JieLi-SDK-linking-exception
  * Master Stage Firmware — 16 Editable User Patches in FL_DATA + MIDI SysEx Protocol (Phase 5). */
 #if defined(PLAT_HOST) || defined(STAGE_HOST_TEST)
 #include <string.h>

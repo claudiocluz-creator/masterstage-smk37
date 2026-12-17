@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MPL-2.0
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-JieLi-SDK-linking-exception
  * Master Stage Firmware — 16-Piece Editable FM Drum Kit Engine (Phase 5 Final).
  *
  * Pure mathematical FM synthesis (zero PCM samples required, ~384 B kit in Flash/FL_DATA):

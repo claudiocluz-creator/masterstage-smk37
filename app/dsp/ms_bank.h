@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MPL-2.0
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-JieLi-SDK-linking-exception
  * Master Stage Firmware — Generalized Multi-Sampler Bank Abstraction (Phase 2).
  *
  * Wraps erik37's ERK1 Block-ADPCM bank format (app/dsp/erk_bank.h) and extends it with MSB1

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MPL-2.0
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-JieLi-SDK-linking-exception
  * Master Stage Firmware — 16-Pad Setlist/Favorites, Category RGB Colors, Global Brightness & BLE Toggle (Phase 4).
  *
  * Persisted safely in FL_DATA (0x9D000..0xAEFFF) via plat_store_save(OBJ_SETLIST, ...). */

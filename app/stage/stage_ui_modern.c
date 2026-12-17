@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MPL-2.0
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-JieLi-SDK-linking-exception
  * Master Stage Firmware — Original Modern Synth UI (240x240 Banded RGB565 via gfx.c Barlow fonts).
  * Zero extra .pool RAM (reuses cv_px 240x48 strip in 5 bands). Included in app/app.c. */
 
@@ -242,7 +242,7 @@ static struct {
     int page, active;
     const stage_mix_t *mix;
     const stage_ctrl_t *ctrl;
-    const arranger_t *arr;
+    int bpm;
     const stage_setlist_store_t *sl;
     const stage_fx_t *fx;
     const fmdrum_state_t *drum;
@@ -253,16 +253,16 @@ static struct {
     const char *preset_name;
     const char *toast0, *toast1;
     knob_t k[4];
+    knob_t k2[4];
+    int has_k2;
 } ms_ui;
 
 static void ms_page_cb(void)
 {
-    static const char *const NOTE_N[12] = {"C","C#","D","Eb","E","F","F#","G","Ab","A","Bb","B"};
     static const uint16_t FCOL[4] = {MS_CYAN, MS_MINT, MS_PURPLE, MS_ORANGE};
     static const uint16_t FDIM[4] = {MS_CYAN_D, MS_MINT_D, MS_PURP_D, MS_ORNG_D};
     const stage_mix_t *mix = ms_ui.mix;
     const stage_ctrl_t *ctrl = ms_ui.ctrl;
-    const arranger_t *arr = ms_ui.arr;
     const stage_setlist_store_t *sl = ms_ui.sl;
     const stage_fx_t *fx = ms_ui.fx;
     const fmdrum_state_t *drum = ms_ui.drum;
@@ -274,7 +274,7 @@ static void ms_page_cb(void)
         int es = (ms_ui.edit_slot && (mix->mode == PERF_LAYER || mix->mode == PERF_SPLIT)) ? 1 : 0;
         uint8_t show_eng = (uint8_t)mix->slot[es].eng;
         ms_draw_topbar(es ? "SLOT B" : stage_eng_short(show_eng), es ? MS_MINT : ms_eng_color(show_eng),
-                       ms_ui.preset_name, (int)arr->bpm, ms_ui.beat_pulse, ms_ui.toast0, ms_ui.toast1);
+                       ms_ui.preset_name, ms_ui.bpm, ms_ui.beat_pulse, ms_ui.toast0, ms_ui.toast1);
         /* Left card: 4 vertical colored faders + bank name */
         cv_rect(6, 33, 102, 134, MS_CARD);
         cv_text(12, 37, &FONT_T, stage_fbank_name(ctrl->fader_bank), MS_CYAN);
@@ -293,16 +293,8 @@ static void ms_page_cb(void)
         ms_pill(176, 38, 52, 16, sl->ble_enabled ? MS_CYAN_D : MS_PANEL,
                 sl->ble_enabled ? MS_CYAN : MS_DIM, &FONT_T, sl->ble_enabled ? "BLE ON" : "BLE OFF");
 
-        /* Center-right area: Chord ring ONLY when Arranger / Chord Pads active; otherwise Live Stage HUD */
-        if (arr->running || ms_ui.chord_pads || mix->mode == PERF_ACCOMP) {
-            ms_ring(174, 96, 32, MS_LINE);
-            ms_ring(174, 96, 24, MS_MINT_D);
-            ms_ring(174, 96, 23, MS_MINT);
-            buf[0] = 0;
-            cat_s(buf, NOTE_N[arr->chord.root % 12u]);
-            cat_s(buf, chord_qual_name(arr->chord.qual));
-            ms_text_c(174, 86, &FONT_B, buf, MS_TXT);
-        } else {
+        /* Center-right area: Live Stage HUD (Preset #, Octave, Active Voices bar & FX/Sustain status pills) */
+        {
             /* Live Stage HUD: Preset #, Octave, Active Voices bar & FX/Sustain status pills */
             buf[0] = '#';
             if (ms_ui.preset_num < 10) { buf[1] = '0'; itoa_s(ms_ui.preset_num, buf + 2); }
@@ -346,7 +338,7 @@ static void ms_page_cb(void)
     } else if (ms_ui.page == PG_PARA) {
         if (ms_ui.pad_mode == 1) {
             const fmdrum_piece_t *pc = &drum->kit.p[drum->last_piece & 15u];
-            ms_draw_topbar("DRUM", MS_ORANGE, pc->name, (int)arr->bpm, arr->running, ms_ui.toast0, ms_ui.toast1);
+            ms_draw_topbar("DRUM", MS_ORANGE, pc->name, ms_ui.bpm, ms_ui.beat_pulse, ms_ui.toast0, ms_ui.toast1);
             /* 4x4 colored pad matrix (image 5 inspired!) */
             for (i = 0; i < 16; i++) {
                 int col_i = i & 3, row_i = i >> 2;
@@ -365,33 +357,40 @@ static void ms_page_cb(void)
                 }
                 ms_text_c(px + 27, py + 10, &FONT_T, buf, sel ? MS_BG : MS_TXT);
             }
-        } else if (eng == ENG_ORGAN && ms_ui.para_sub < 3) {
+        } else if (eng == ENG_ORGAN) {
+            /* 2x4 8-Knob Organ Layout (Option 3: K1..K4 top row, K5..K7 + K8 MASTER bottom row)
+             * + live 9-Drawbar mini-bargraph always visible at top! */
+            static const char *const ORGSUB[4] = {
+                "1/4 DRAW 1-7", "2/4 DB8-9+B3", "3/4 PRE+LESL", "4/4 DRIVE+ROT"
+            };
             const organ_params_t *p = &mix->slot[0].u.organ.p;
-            static const char *const DBL[9] = {"16","5","8","4","2","2","1","1","1"};
-            static const char *const KMAP[9] = {"K1","K2","K3","K4","K6","K7","K8","",""};
-            ms_draw_topbar("ORGAN", MS_ORANGE,
-                           ms_ui.para_sub == 1 ? "DB 1-7 (K1-4,K6-8)" :
-                           ms_ui.para_sub == 2 ? "DB 6-9 (K1-K4)" : ms_ui.preset_name,
-                           (int)arr->bpm, arr->running, ms_ui.toast0, ms_ui.toast1);
-            /* Top status pills */
-            buf[0] = 0; cat_s(buf, "DRV:"); if (p->drive == 0) cat_s(buf, "OFF"); else { itoa_s((int)p->drive, num); cat_s(buf, num); }
-            ms_pill(8, 32, 68, 16, p->drive ? MS_ORNG_D : MS_CARD, p->drive ? MS_ORANGE : MS_GREEN, &FONT_T, buf);
-            ms_pill(82, 32, 74, 16, MS_CARD, p->rotary_fast ? MS_CYAN : MS_MINT, &FONT_T,
-                    !p->rotary_on ? "ROT:OFF" : p->rotary_fast ? "ROT:FAST" : "ROT:SLOW");
-            ms_pill(162, 32, 70, 16, MS_CARD, p->perc_on ? MS_PURPLE : MS_DIM, &FONT_T,
-                    !p->perc_on ? "PERC:OFF" : p->perc_3rd ? "PERC:3RD" : "PERC:2ND");
-            /* 9 hardware mixer vertical bars (K1-K4 + K6-K8 live!) */
+            int sub = (ms_ui.para_sub >= 0 && ms_ui.para_sub < 4) ? ms_ui.para_sub : 0;
+            ms_draw_topbar("ORGAN", MS_ORANGE, ORGSUB[sub],
+                           ms_ui.bpm, ms_ui.beat_pulse, ms_ui.toast0, ms_ui.toast1);
+            /* Live 9-Drawbar mini-visor (y = 31..86) */
+            cv_rect(6, 31, 228, 56, MS_CARD);
             for (i = 0; i < 9; i++) {
-                int32_t bx = 8 + i * 25;
+                int32_t bx = 14 + i * 24;
                 uint16_t bc = (i < 2) ? MS_ORANGE : (i == 2 || i == 3 || i == 5 || i == 8) ? MS_CYAN : MS_PURPLE;
                 uint16_t dc = (i < 2) ? MS_ORNG_D : (i == 2 || i == 3 || i == 5 || i == 8) ? MS_CYAN_D : MS_PURP_D;
-                ms_fader_v(bx, 54, 18, 92, (p->drawbar[i] * 127) / 8, bc, dc, 1, 0);
-                ms_text_c(bx + 9, 148, &FONT_T,
-                          (ms_ui.para_sub == 1 && KMAP[i][0]) ? KMAP[i] : DBL[i],
-                          (ms_ui.para_sub == 1 && KMAP[i][0]) ? MS_MINT : MS_DIM);
+                ms_fader_v(bx, 35, 14, 38, (p->drawbar[i] * 127) / 8, bc, dc, 1, 0);
                 itoa_s((int)p->drawbar[i], num);
-                ms_text_c(bx + 9, 159, &FONT_T, num, bc);
+                ms_text_c(bx + 7, 74, &FONT_T, num, bc);
             }
+            /* Top Row: K1..K4 cards (y = 92..164) mirroring top physical row of SMK-37 */
+            for (i = 0; i < 4; i++) {
+                int32_t qx = 4 + i * 59;
+                int pct = ms_ui.k[i].amt < 0
+                    ? ((ms_ui.k[i].n > 1) ? (ms_ui.k[i].cur * 100) / (ms_ui.k[i].n - 1) : 50)
+                    : (int)(ms_ui.k[i].amt * 100.0f + 0.5f);
+                uint16_t bg = (ms_ui.active == i) ? MS_PANEL : MS_CARD;
+                cv_rect(qx, 92, 55, 70, bg);
+                ms_text_c(qx + 27, 97,  &FONT_T, ms_ui.k[i].label ? ms_ui.k[i].label : "", MS_DIM);
+                ms_text_c(qx + 27, 118, &FONT_S, ms_ui.k[i].value, MS_TXT);
+                ms_bar_h(qx + 5, 148, 45, 5, pct, FCOL[i]);
+            }
+            /* Bottom Row: K5..K7 + K8 MASTER (y = 170..238) via ms_draw_knob_strip */
+            ms_draw_knob_strip(ms_ui.k2, ms_ui.active >= 4 ? ms_ui.active - 4 : -1);
         } else {
             /* 2x2 Quadrant Parameter Cards (image 1 inspired!) for VA / FM / Rhodes / Piano */
             const char *lbl[4];
@@ -413,7 +412,7 @@ static void ms_page_cb(void)
                 sub_hdr = "4/4 PREAMP+CAB";
             }
             ms_draw_topbar(stage_eng_short(eng), ms_eng_color(eng), sub_hdr,
-                           (int)arr->bpm, arr->running, ms_ui.toast0, ms_ui.toast1);
+                           ms_ui.bpm, ms_ui.beat_pulse, ms_ui.toast0, ms_ui.toast1);
             for (i = 0; i < 4; i++) {
                 lbl[i] = ms_ui.k[i].label ? ms_ui.k[i].label : "";
                 val[i][0] = 0; cat_s(val[i], ms_ui.k[i].value);
@@ -437,7 +436,7 @@ static void ms_page_cb(void)
         };
         int fsub = (ms_ui.fx_sub >= 0 && ms_ui.fx_sub < 7) ? ms_ui.fx_sub : 0;
         ms_draw_topbar("FX", MS_CYAN, FXSUB[fsub],
-                       (int)arr->bpm, ms_ui.beat_pulse, ms_ui.toast0, ms_ui.toast1);
+                       ms_ui.bpm, ms_ui.beat_pulse, ms_ui.toast0, ms_ui.toast1);
 
         if (fsub == 1 || fsub == 2 || fsub == 3 || fsub == 4 || fsub == 6) {
             /* Dedicated 2x2 Quadrant Editor for ROTARY, CHORUS, DELAY, REVERB, or MOD INSERT */
@@ -508,7 +507,7 @@ static void ms_page_cb(void)
         }
 
     } else if (ms_ui.sys_sub == 1) { /* GLOBE 2nd tap -> 2/3 Tuning & Pitch Bend Range */
-        ms_draw_topbar("TUNING", MS_CYAN, "2/3 BEND+SPLIT", (int)arr->bpm, ms_ui.beat_pulse, ms_ui.toast0, ms_ui.toast1);
+        ms_draw_topbar("TUNING", MS_CYAN, "2/3 BEND+SPLIT", ms_ui.bpm, ms_ui.beat_pulse, ms_ui.toast0, ms_ui.toast1);
         for (i = 0; i < 4; i++) {
             int32_t qx = 6 + (i & 1) * 116, qy = 33 + (i >> 1) * 68;
             int pct = ms_ui.k[i].amt < 0 ? 50 : (int)(ms_ui.k[i].amt * 100.0f + 0.5f);
@@ -521,7 +520,7 @@ static void ms_page_cb(void)
         }
 
     } else if (ms_ui.sys_sub == 2) { /* GLOBE 3rd tap -> Quick Shortcuts Help */
-        ms_draw_topbar("HELP", MS_CYAN, "SHORTCUTS", (int)arr->bpm, ms_ui.beat_pulse, ms_ui.toast0, ms_ui.toast1);
+        ms_draw_topbar("HELP", MS_CYAN, "SHORTCUTS", ms_ui.bpm, ms_ui.beat_pulse, ms_ui.toast0, ms_ui.toast1);
         cv_rect(6, 33, 228, 134, MS_CARD);
         cv_text(14, 39,  &FONT_T, "PATCH x2",    MS_CYAN);   cv_text(88, 39,  &FONT_T, "SLOT A / B FOCUS", MS_TXT);
         cv_text(14, 56,  &FONT_T, "PARA / FX",   MS_MINT);   cv_text(88, 56,  &FONT_T, "TAP CYCLES SUBPAGE", MS_TXT);
@@ -530,10 +529,10 @@ static void ms_page_cb(void)
         cv_text(14, 107, &FONT_T, "HOLD FX",     MS_RED);    cv_text(88, 107, &FONT_T, "PANIC (ALL NOTES OFF)", MS_TXT);
         cv_text(14, 124, &FONT_T, "HOLD PARA",   MS_ORANGE); cv_text(88, 124, &FONT_T, "SAVE FM DRUM KIT", MS_TXT);
         cv_rect(14, 141, 212, 1, MS_LINE);
-        ms_text_c(120, 148, &FONT_T, "K6:BPM   K7:VOL B   K8:REVERB", MS_MINT);
+        ms_text_c(120, 148, &FONT_T, "K5:BPM  K6:VOL B  K7:REV  K8:MST", MS_MINT);
 
     } else { /* PG_SYSTEM */
-        ms_draw_topbar("SYS", MS_MINT, "SMK-37 PRO", (int)arr->bpm, arr->running, ms_ui.toast0, ms_ui.toast1);
+        ms_draw_topbar("SYS", MS_MINT, "SMK-37 PRO", ms_ui.bpm, ms_ui.beat_pulse, ms_ui.toast0, ms_ui.toast1);
         /* 2x2 System cards */
         cv_rect(6, 33, 112, 62, MS_CARD);
         cv_text(14, 39, &FONT_T, "STORAGE", MS_DIM);
@@ -557,5 +556,6 @@ static void ms_page_cb(void)
         ms_bar_h(130, 152, 96, 4, sl->led_brightness, MS_MINT);
     }
 
-    ms_draw_knob_strip(ms_ui.k, ms_ui.active);
+    if (!ms_ui.has_k2)
+        ms_draw_knob_strip(ms_ui.k, ms_ui.active);
 }

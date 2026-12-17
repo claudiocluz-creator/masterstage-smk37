@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MPL-2.0
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-JieLi-SDK-linking-exception
  * Master Stage Firmware — MicroSD SPI1 Block Driver & Host Mock (Phase 2). */
 #include "sd_spi.h"
 

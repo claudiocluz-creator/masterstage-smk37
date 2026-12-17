@@ -164,6 +164,7 @@
   <button class="tab active" data-tab="engine">Motor &amp; Performance</button>
   <button class="tab" data-tab="fx">Efeitos &amp; EQ 4 Bandas</button>
   <button class="tab" data-tab="dx7">Importador DX7 (.syx)</button>
+  <button class="tab" data-tab="sampler">Multi-Sampler (.SF2/.WAV)</button>
   <button class="tab" data-tab="user">16 User Patches</button>
   <button class="tab" data-tab="setlist">16 Setlists RGB</button>
   <button class="tab" data-tab="fmdrum">FM Drum Kit (16)</button>
@@ -534,10 +535,11 @@
         <h2>2 · Edição dos Motores (<span class="kbd">PARA</span>)</h2>
         <ul class="guide-ul">
           <li><b>Piano (PCM):</b> <span class="kbd">K1</span> Tone, <span class="kbd">K2</span> Brilho, <span class="kbd">K3</span> Ressonância, <span class="kbd">K4</span> Pad de fundo.</li>
-          <li><b>Órgão Tonewheel B3 (3 páginas):</b>
-            <br>· 1º toque: <span class="kbd">K1</span> Drive, <span class="kbd">K2</span> Rotary (<span class="kbd">OFF/SLOW/FAST</span>), <span class="kbd">K3</span> Percussion (<span class="kbd">OFF/2ND/3RD</span>), <span class="kbd">K4</span> Key Click.
-            <br>· 2º toque (<b>DB 1-7</b>): 7 knobs ao mesmo tempo — <span class="kbd">K1–K4</span> (<span class="kbd">16'</span>, <span class="kbd">5⅓'</span>, <span class="kbd">8'</span>, <span class="kbd">4'</span>) + <span class="kbd">K6–K8</span> (<span class="kbd">2⅔'</span>, <span class="kbd">2'</span>, <span class="kbd">1⅗'</span>). <i>(No SMK-37 Pro, o knob 5 (<span class="kbd">K5</span>) é dedicado exclusivamente ao Volume Geral / Master Volume.)</i>
-            <br>· 3º toque (<b>DB 6-9</b>): <span class="kbd">K1–K4</span> (<span class="kbd">2'</span>, <span class="kbd">1⅗'</span>, <span class="kbd">1⅓'</span>, <span class="kbd">1'</span>).
+          <li><b>Órgão Tonewheel B3 (4 páginas × 7 knobs + K8 Master):</b>
+            <br>· 1/4 (<b>DRAW 1-7</b>): <span class="kbd">K1–K4</span> (<span class="kbd">16'</span>, <span class="kbd">5⅓'</span>, <span class="kbd">8'</span>, <span class="kbd">4'</span>) · <span class="kbd">K5–K7</span> (<span class="kbd">2⅔'</span>, <span class="kbd">2'</span>, <span class="kbd">1⅗'</span>) · <span class="kbd">K8</span> Master.
+            <br>· 2/4 (<b>DB8-9+B3</b>): <span class="kbd">K1–K4</span> (<span class="kbd">1⅓'</span>, <span class="kbd">1'</span>, Click, Perc) · <span class="kbd">K5–K7</span> (P.Dec, P.Soft, Scanner C/V) · <span class="kbd">K8</span> Master.
+            <br>· 3/4 (<b>PRE+LESL</b>): <span class="kbd">K1–K4</span> (AO-28, Cab 400–2.5k, Body 15", Tape) · <span class="kbd">K5–K7</span> (Horn dB, Width, Leak) · <span class="kbd">K8</span> Master.
+            <br>· 4/4 (<b>DRIVE+ROT</b>): <span class="kbd">K1–K4</span> (Drive, Amp 122/Major, OD Bass, OD Mid) · <span class="kbd">K5–K7</span> (OD Treble, R.Slow, R.Fast) · <span class="kbd">K8</span> Master.
           </li>
           <li><b>VA Synth (7 páginas):</b>
             <br>· 1/7 <b>FILT+VOX</b> (Cutoff, Reso, Glide, Poly/Mono/Legato) · 2/7 <b>WAVE+FLT</b> (Wave 1 + DWGS, Filt 12dB/Moog24, Sub, F.Env)
@@ -568,16 +570,78 @@
       </div>
 
       <div class="card guide-full">
-        <h2>4 · Pads (<span class="kbd">SEQ</span>), Overdub Looper, Arranjador &amp; Hardware</h2>
+        <h2>4 · Pads (<span class="kbd">SEQ</span>), Overdub Looper, Multi-Sampler &amp; Hardware</h2>
         <ul class="guide-ul">
-          <li><b><span class="kbd">SEQ</span> (3 modos dos 16 Pads):</b> <b>Setlist RGB</b> (segure pad 1s para salvar preset), <b>FM Drum Kit</b> (16 peças), <b>Arranger</b> (Pads 1–4 A–D, 5 Fill, 6 Intro/End, 7 Sync, 9–16 Acordes).</li>
-          <li><b>Overdub Looper MIDI (modos Setlist / FM Drum):</b> <span class="kbd">SEQ PLAY</span> inicia/para o loop (512 eventos quantizados em 16th); <span class="kbd">SEQ REC</span> grava camadas em overdub (<span class="kbd">L1</span>, <span class="kbd">L2</span>...); <b>segure <span class="kbd">SEQ REC</span> (0,8 s)</b> para <b>Undo</b> da última camada.</li>
-          <li><b>Modo Arranger:</b> <span class="kbd">SEQ PLAY</span> inicia/para o ritmo e <span class="kbd">SEQ REC</span> trava/solta o Sustain. <span class="kbd">CHORD</span> ativa Pads de Acordes; <span class="kbd">ARP</span> / <span class="kbd">NOTE REPEAT</span> controlam o Arpejador.</li>
-          <li><b>Knobs Globais:</b> No SMK-37 Pro, o knob 5 (<span class="kbd">K5</span>) é dedicado exclusivamente ao <b>Volume Geral (Master Volume)</b> · <span class="kbd">K6</span> BPM · <span class="kbd">K7</span> Vol Slot B · <span class="kbd">K8</span> Reverb. <span class="kbd">KNOB BANK</span> alterna Engine / MIDI CC.</li>
+          <li><b><span class="kbd">SEQ</span> (2 modos dos 16 Pads):</b> <b>Setlist RGB</b> (segure pad 1s para salvar preset) e <b>FM Drum Kit</b> (16 peças editáveis).</li>
+          <li><b>Overdub Looper MIDI &amp; Arpejador:</b> <span class="kbd">SEQ PLAY</span> inicia/para o loop (512 eventos quantizados em 16th); <span class="kbd">SEQ REC</span> grava camadas em overdub (<span class="kbd">L1</span>, <span class="kbd">L2</span>...); <b>segure <span class="kbd">SEQ REC</span> (0,8 s)</b> para <b>Undo</b>. <span class="kbd">ARP</span> / <span class="kbd">NOTE REPEAT</span> controlam o Arpejador.</li>
+          <li><b>Multi-Sampler (<span class="kbd">.SF2 / .WAV → .MSB</span>):</b> use a aba <b>Multi-Sampler</b> deste editor para converter bancos SoundFont (`.sf2`) ou arquivos `.wav` em Block-ADPCM 4,25 bit e enviar ao vivo via USB-MIDI para a RAM (`184 KB`) ou salvar em `/BANKS/` no MicroSD.</li>
+          <li><b>Órgão Tonewheel + Leslie 122:</b> 91 tonewheels em `float` FPU, Key Click HD, Percussão polifônica, Overdrive valvulado 2× oversampling e <b>CAB</b> aditivo em 260 Hz (soma corpo amadeirado sem cortar agudos).</li>
+          <li><b>Knobs Globais:</b> No SMK-37 Pro, o knob 8 (<span class="kbd">K8</span>) é dedicado exclusivamente ao <b>Volume Geral (Master Volume)</b> · <span class="kbd">K5</span> BPM · <span class="kbd">K6</span> Vol Slot B · <span class="kbd">K7</span> Reverb (nas telas PARA do Órgão, <span class="kbd">K5–K7</span> editam a fileira inferior). <span class="kbd">KNOB BANK</span> alterna Engine / MIDI CC.</li>
           <li><b><span class="kbd">FADER BANK</span> (Pickup):</b> <b>MIXER</b> (Slot A/B/C/Pedal), <b>FX</b> (Chorus/Delay/Reverb/Mod) e <b>DRAWBARS</b> (1–4).</li>
-          <li><b>Mod Wheel (Patch Morph):</b> Rotary Slow↔Fast (Órgão), Filtro+LFO (VA), Tremolo+Bark (Rhodes), Swell da Camada B (Layer).</li>
+          <li><b>Mod Wheel (Patch Morph):</b> Rotary Slow↔Fast progressivo (Órgão), Filtro+LFO (VA), Tremolo+Bark (Rhodes), Swell da Camada B (Layer).</li>
           <li><b><span class="kbd">BT</span> &amp; <span class="kbd">GLOBE</span>:</b> <span class="kbd">BT</span> liga/desliga BLE-MIDI; <span class="kbd">GLOBE</span> abre Sistema (Local, Brilho LEDs, Drums, BLE) e, no 2º toque, a tela de Atalhos.</li>
         </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 8: MULTI-SAMPLER (.SF2 / .WAV -> .MSB) -->
+  <section id="pane-sampler" class="pane">
+    <div class="grid">
+      <div class="card">
+        <h2>1 · Carregar .SF2 (SoundFont) ou .WAVs</h2>
+        <div class="dropzone" id="smpDrop" style="margin-bottom:10px;">
+          Arraste um arquivo <b>.SF2</b> (ex: Piano Nord, Brass, Strings) ou vários <b>.WAV</b> aqui<br>
+          <small style="color:var(--dim)">Dica: para .WAVs, nomes como <code>C2.wav</code>, <code>F#3.wav</code>, <code>C4.wav</code> definem a nota-raiz automaticamente.</small><br>
+          <input type="file" id="smpFile" accept=".sf2,.SF2,.wav,.WAV" multiple style="margin-top:8px;">
+        </div>
+        <div id="smpZoneInfo" style="font-size:12px;color:var(--mint);margin-bottom:8px;">Nenhum arquivo carregado.</div>
+        <div id="smpZoneList" style="max-height:210px;overflow:auto;border:1px solid var(--border);border-radius:8px;padding:6px;background:var(--bg);font-size:12px;"></div>
+      </div>
+
+      <div class="card">
+        <h2>2 · Configuração do Banco MSB1 (Block-ADPCM 4.25 bit)</h2>
+        <div class="row"><label>Nome do Arquivo</label><input type="text" id="smpName" value="PIANO_NORD" maxlength="16"></div>
+        <div class="row"><label>Tipo de Motor</label>
+          <select id="smpKind">
+            <option value="0">0 · Piano (damper + brilho dinâmico)</option>
+            <option value="1">1 · Cromático (Strings / Brass / Pad / Acordeon)</option>
+            <option value="2">2 · Kit Bateria / Percussão (One-Shot + Pitch Fixo)</option>
+          </select>
+        </div>
+        <div class="row"><label>Tamanho Máximo</label>
+          <select id="smpBudget">
+            <option value="65536">64 KB (Compacto / Flash)</option>
+            <option value="106496">104 KB (Layer Slot A)</option>
+            <option value="184320" selected>180 KB (Single Máximo RAM / MicroSD)</option>
+          </select>
+        </div>
+        <div class="row"><label>Taxa de Amostragem</label>
+          <select id="smpRate">
+            <option value="16000">16.000 Hz (sustains mais longos)</option>
+            <option value="22050" selected>22.050 Hz (padrão palco · até 11 kHz)</option>
+            <option value="32000">32.000 Hz (alta definição · até 16 kHz)</option>
+          </select>
+        </div>
+        <div class="row"><label>Máx. Zonas no Banco</label>
+          <input type="range" id="smpMaxZones" min="1" max="18" value="12"><span class="val" id="smpMaxZonesV">12</span>
+        </div>
+        <div class="row"><label>Attack ao Vivo (ms)</label>
+          <input type="range" id="smpAtt" min="0" max="1200" step="10" value="0"><span class="val" id="smpAttV">0</span>
+        </div>
+        <div class="row"><label>Release ao Vivo (ms)</label>
+          <input type="range" id="smpRel" min="0" max="2500" step="20" value="0"><span class="val" id="smpRelV">0</span>
+        </div>
+        <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:12px;">
+          <button class="primary" id="btnSmpBuildDL">Gerar &amp; Baixar .MSB (MicroSD)</button>
+          <button id="btnSmpSendUSB" style="border-color:var(--mint);color:var(--mint);">Enviar Ao Vivo via USB-MIDI (RAM)</button>
+        </div>
+        <div style="margin-top:10px;">
+          <div style="height:8px;background:var(--bg);border:1px solid var(--border);border-radius:6px;overflow:hidden;">
+            <div id="smpProgBar" style="height:100%;width:0%;background:var(--cyan);transition:width 0.1s;"></div>
+          </div>
+          <div id="smpStatus" style="font-size:12px;color:var(--dim);margin-top:5px;">Pronto para converter .SF2 ou .WAV em Block-ADPCM MSB1.</div>
+        </div>
       </div>
     </div>
   </section>
@@ -1074,6 +1138,381 @@ function renderDrumGrid() {
       D${i+1}<br><small style="color:var(--gold-hi)">${d.name}</small>
     </button>`).join('');
 }
+
+/* ============================================================================
+ * MULTI-ZONE SAMPLER CONVERTER (.SF2 / .WAV -> MSB1 Block-ADPCM 4.25 bit/smp)
+ * Bit-exact encoder matching app/dsp/erk_codec.h and app/dsp/ms_bank.h
+ * ============================================================================ */
+const ERK_FILT = [
+  [0,0],[60,0],[122,-60],[115,-52],[126,-63],[124,-61],[118,-58],[108,-52],
+  [98,-55],[88,-50],[76,-46],[60,-40],[40,-36],[16,-32],[30,0],[-30,-24]
+];
+let smpLoadedZones = []; // { name, rootMidi, rate, pcm: Float32Array, loopStart, loopEnd, useLoop }
+
+function parseNoteFromName(name) {
+  const m = name.match(/([A-Ga-g])([#b]?)(-?\d)/);
+  if (!m) {
+    const nm = name.match(/\b(\d{2,3})\b/);
+    if (nm) { const v = +nm[1]; if (v >= 21 && v <= 108) return v; }
+    return 60;
+  }
+  const map = {C:0,D:2,E:4,F:5,G:7,A:9,B:11};
+  let s = map[m[1].toUpperCase()] + (m[2]==='#'?1:m[2]==='b'?-1:0);
+  return Math.max(12, Math.min(108, (+m[3] + 1) * 12 + s));
+}
+
+function parseSF2(buf) {
+  const dv = new DataView(buf), u8 = new Uint8Array(buf);
+  const str = (o, n) => String.fromCharCode(...u8.subarray(o, o + n)).replace(/\0.*/, '');
+  if (str(0, 4) !== 'RIFF' || str(8, 4) !== 'sfbk') throw new Error('Arquivo não é um SoundFont .SF2 válido.');
+  let smplOff = 0, smplLen = 0, shdrOff = 0, shdrLen = 0;
+  let pos = 12;
+  while (pos + 8 <= buf.byteLength) {
+    const id = str(pos, 4), sz = dv.getUint32(pos + 4, true);
+    if (id === 'LIST') {
+      const ltype = str(pos + 8, 4);
+      let p2 = pos + 12, end2 = pos + 8 + sz;
+      while (p2 + 8 <= end2) {
+        const cid = str(p2, 4), csz = dv.getUint32(p2 + 4, true);
+        if (ltype === 'sdta' && cid === 'smpl') { smplOff = p2 + 8; smplLen = csz; }
+        if (ltype === 'pdta' && cid === 'shdr') { shdrOff = p2 + 8; shdrLen = csz; }
+        p2 += 8 + csz + (csz & 1);
+      }
+    }
+    pos += 8 + sz + (sz & 1);
+  }
+  if (!smplOff || !shdrOff) throw new Error('Chunks smpl/shdr não encontrados no .SF2.');
+  const smplI16 = new Int16Array(buf, smplOff, smplLen >> 1);
+  const zones = [];
+  const nRec = Math.floor(shdrLen / 46);
+  for (let i = 0; i < nRec; i++) {
+    const o = shdrOff + i * 46;
+    const nm = str(o, 20);
+    if (nm === 'EOS') break;
+    const start = dv.getUint32(o + 20, true), end = dv.getUint32(o + 24, true);
+    const lStart = dv.getUint32(o + 28, true), lEnd = dv.getUint32(o + 32, true);
+    const rate = dv.getUint32(o + 36, true) || 44100;
+    const pitch = dv.getUint8(o + 40);
+    const stype = dv.getUint16(o + 44, true);
+    // Keep mono (1) or left-channel (4) samples to avoid stereo duplicates
+    if ((stype & 0x0F) === 2) continue;
+    if (end <= start + 256 || end > smplI16.length) continue;
+    const len = end - start;
+    const pcm = new Float32Array(len);
+    for (let k = 0; k < len; k++) pcm[k] = smplI16[start + k] / 32768.0;
+    const hasLoop = (lEnd > lStart + 64 && lStart >= start && lEnd <= end);
+    zones.push({
+      name: nm || `Z${i+1}`,
+      rootMidi: (pitch >= 12 && pitch <= 108) ? pitch : 60,
+      rate, pcm,
+      loopStart: hasLoop ? (lStart - start) : 0,
+      loopEnd: hasLoop ? (lEnd - start) : 0,
+      useLoop: hasLoop
+    });
+  }
+  // Deduplicate by rootMidi (keep longest/best sample per pitch)
+  const byPitch = new Map();
+  for (const z of zones) {
+    if (!byPitch.has(z.rootMidi) || z.pcm.length > byPitch.get(z.rootMidi).pcm.length)
+      byPitch.set(z.rootMidi, z);
+  }
+  return Array.from(byPitch.values()).sort((a, b) => a.rootMidi - b.rootMidi);
+}
+
+function resampleMono(pcm, srcRate, dstRate, maxSamples) {
+  const ratio = srcRate / dstRate;
+  const outLen = Math.min(maxSamples, Math.max(64, Math.floor(pcm.length / ratio)));
+  const out = new Float32Array(outLen);
+  for (let i = 0; i < outLen; i++) {
+    const p = i * ratio, idx = Math.floor(p), f = p - idx;
+    const a = pcm[idx] || 0, b = pcm[idx + 1] || a;
+    out[i] = a + (b - a) * f;
+  }
+  return out;
+}
+
+function encodeBlockADPCM(i16Samples) {
+  const nBlk = Math.ceil(i16Samples.length / 32);
+  const out = new Uint8Array(nBlk * 17);
+  let s1 = 0, s2 = 0;
+  for (let b = 0; b < nBlk; b++) {
+    let bestErr = Infinity, bestF = 0, bestSh = 0, bestS1 = 0, bestS2 = 0;
+    const bestNib = new Uint8Array(32);
+    const curNib = new Uint8Array(32);
+    for (let f = 0; f < 16; f++) {
+      const c1 = ERK_FILT[f][0], c2 = ERK_FILT[f][1];
+      // Estimate max residual to pick optimal shift
+      let maxRes = 0, ts1 = s1, ts2 = s2;
+      for (let k = 0; k < 32; k++) {
+        const tgt = i16Samples[b * 32 + k] || 0;
+        const pred = (c1 * ts1 + c2 * ts2 + 32) >> 6;
+        const r = Math.abs(tgt - pred);
+        if (r > maxRes) maxRes = r;
+        ts2 = ts1; ts1 = tgt;
+      }
+      let sh = 0;
+      while (sh < 12 && (7 << sh) < maxRes) sh++;
+      // Try sh and sh-1 for lowest MSE
+      for (let dsh = 0; dsh < 2; dsh++) {
+        const useSh = Math.max(0, sh - dsh);
+        const step = 1 << useSh;
+        let ls1 = s1, ls2 = s2, err = 0;
+        for (let k = 0; k < 32; k++) {
+          const tgt = i16Samples[b * 32 + k] || 0;
+          const pred = (c1 * ls1 + c2 * ls2 + 32) >> 6;
+          let q = Math.round((tgt - pred) / step);
+          if (q < -8) q = -8; else if (q > 7) q = 7;
+          let v = pred + q * step;
+          if (v < -32768) v = -32768; else if (v > 32767) v = 32767;
+          const e = tgt - v;
+          err += e * e;
+          curNib[k] = (q + 8) & 15;
+          ls2 = ls1; ls1 = v;
+        }
+        if (err < bestErr) {
+          bestErr = err; bestF = f; bestSh = useSh; bestS1 = ls1; bestS2 = ls2;
+          bestNib.set(curNib);
+        }
+      }
+    }
+    const off = b * 17;
+    out[off] = ((bestF & 15) << 4) | (bestSh & 15);
+    for (let k = 0; k < 16; k++)
+      out[off + 1 + k] = (bestNib[k * 2] & 15) | ((bestNib[k * 2 + 1] & 15) << 4);
+    s1 = bestS1; s2 = bestS2;
+  }
+  return out;
+}
+
+function buildMSB1Binary() {
+  if (!smpLoadedZones.length) throw new Error('Carregue um .SF2 ou arquivos .WAV primeiro.');
+  const kind = +$('smpKind').value;
+  const budget = +$('smpBudget').value;
+  const dstRate = +$('smpRate').value;
+  const maxZ = +$('smpMaxZones').value;
+  const attMs = +$('smpAtt').value, relMs = +$('smpRel').value;
+
+  // Pick up to maxZ evenly spaced zones
+  let picked = smpLoadedZones.slice();
+  if (picked.length > maxZ) {
+    const tmp = [];
+    for (let i = 0; i < maxZ; i++) tmp.push(picked[Math.round(i * (picked.length - 1) / (maxZ - 1))]);
+    picked = tmp;
+  }
+  const nz = picked.length;
+  const keyMin = 21, keyCount = 88;
+  const hdrSize = 24, keysSize = keyCount * 36, velSize = 128 * 8, smpMetaSize = nz * 24;
+  const overhead = hdrSize + keysSize + velSize + smpMetaSize;
+  const availData = Math.max(4096, budget - overhead);
+  const maxBytesPerZone = Math.floor(availData / nz);
+  const maxBlkPerZone = Math.max(4, Math.floor(maxBytesPerZone / 17));
+  const maxSmpPerZone = maxBlkPerZone * 32;
+
+  const smpEntries = [];
+  const dataChunks = [];
+  let dataOff = 0;
+
+  for (let zi = 0; zi < nz; zi++) {
+    const z = picked[zi];
+    const rs = resampleMono(z.pcm, z.rate, dstRate, maxSmpPerZone);
+    // Peak normalize to 0.92 and store inverse gain in Q12
+    let pk = 0.001;
+    for (let i = 0; i < rs.length; i++) { const a = Math.abs(rs[i]); if (a > pk) pk = a; }
+    const norm = 0.92 / pk;
+    const nPad = Math.ceil(rs.length / 32) * 32;
+    const i16 = new Int16Array(nPad);
+    for (let i = 0; i < rs.length; i++) i16[i] = Math.max(-32767, Math.min(32767, Math.round(rs[i] * norm * 32767)));
+
+    // Loop points aligned to 32-sample ADPCM blocks
+    let lpStart = 0, lpLen = 0, h1 = 0, h2 = 0;
+    if (kind !== 2) {
+      const ratio = dstRate / z.rate;
+      if (z.useLoop && z.loopEnd > z.loopStart + 64) {
+        lpStart = Math.min(nPad - 64, Math.floor((z.loopStart * ratio) / 32) * 32);
+        const lpEnd = Math.min(nPad, Math.floor((z.loopEnd * ratio) / 32) * 32);
+        if (lpEnd > lpStart + 32) lpLen = lpEnd - lpStart;
+      } else if (nPad >= 256) {
+        // Auto loop on last 25% of sample
+        lpStart = Math.floor((nPad * 0.72) / 32) * 32;
+        lpLen = nPad - lpStart;
+      }
+      if (lpLen > 0 && lpStart >= 2) { h1 = i16[lpStart - 1]; h2 = i16[lpStart - 2]; }
+    }
+    const enc = encodeBlockADPCM(i16);
+    const gainQ12 = Math.max(512, Math.min(16384, Math.round((pk / 0.92) * 4096)));
+    smpEntries.push({ off: dataOff, len: nPad, loop: lpStart, loop_len: lpLen, h1, h2, rate: dstRate, gain: gainQ12 });
+    dataChunks.push(enc);
+    dataOff += enc.length;
+  }
+
+  const totalSize = overhead + dataOff;
+  const out = new Uint8Array(totalSize);
+  const dv = new DataView(out.buffer);
+  // ms_bank_hdr (24 bytes)
+  dv.setUint32(0, 0x3142534D, true); // "MSB1"
+  dv.setUint8(4, kind); dv.setUint8(5, keyMin); dv.setUint8(6, keyCount); dv.setUint8(7, 1); // nlayers=1
+  dv.setUint16(8, nz, true); dv.setUint16(10, 0, true); // nzones, nrel=0
+  dv.setUint32(12, dataOff, true);
+  dv.setUint16(16, 0, true); // rel_gain
+  dv.setUint16(18, attMs, true); dv.setUint16(20, relMs, true); dv.setUint16(22, 0, true);
+
+  // ms_key[88] (36 bytes each: erk_key 32B + choke 1B + ms_flags 1B + res 2B)
+  let o = hdrSize;
+  const m1 = (kind === 0) ? 1072600000 : 1073741824; // gentle decay for piano, flat sustain for chromatic
+  const m2 = (kind === 0) ? 1071200000 : 1073741824;
+  const mr1 = 1045000000, mr2 = 1015000000;
+  for (let ki = 0; ki < keyCount; ki++) {
+    const midi = keyMin + ki;
+    // Find nearest zone
+    let bestZ = 0, bestD = 999;
+    for (let zi = 0; zi < nz; zi++) {
+      const d = Math.abs(midi - picked[zi].rootMidi);
+      if (d < bestD) { bestD = d; bestZ = zi; }
+    }
+    const semi = (kind === 2) ? 0 : (midi - picked[bestZ].rootMidi);
+    let inc = Math.round((dstRate / 44100.0) * Math.pow(2, semi / 12.0) * 65536);
+    if (inc > 65535) inc = 65535;
+    if (inc < 1024) inc = 1024;
+    dv.setUint32(o + 0, m1, true); dv.setUint32(o + 4, m2, true);
+    dv.setUint32(o + 8, mr1, true); dv.setUint32(o + 12, mr2, true);
+    dv.setUint16(o + 16, 400, true); // knee
+    dv.setUint16(o + 18, inc, true);
+    dv.setUint16(o + 20, 23170, true); dv.setUint16(o + 22, 23170, true); // center pan Q15
+    dv.setUint16(o + 24, 3200, true); dv.setUint16(o + 26, 65480, true); // a_floor, dark
+    dv.setUint8(o + 28, bestZ); dv.setUint8(o + 29, 0); dv.setUint8(o + 30, 0); dv.setUint8(o + 31, 0);
+    dv.setUint8(o + 32, 0); // choke_group
+    dv.setUint8(o + 33, kind === 2 ? 0x06 : 0x00); // ONESHOT + FIXED_PITCH for drums
+    dv.setUint16(o + 34, 0, true);
+    o += 36;
+  }
+
+  // erk_vel[128] (8 bytes each)
+  for (let v = 0; v < 128; v++) {
+    const fn = v / 127.0;
+    const amp = Math.round(Math.pow(fn, 1.35) * 32767);
+    const filt = Math.round((0.18 + 0.82 * Math.pow(fn, 1.1)) * 16384);
+    dv.setUint16(o + 0, amp, true); dv.setUint16(o + 2, filt, true);
+    dv.setUint16(o + 4, 0, true); dv.setUint8(o + 6, 0); dv.setUint8(o + 7, 0);
+    o += 8;
+  }
+
+  // erk_smp[nz] (24 bytes each)
+  for (const s of smpEntries) {
+    dv.setUint32(o + 0, s.off, true); dv.setUint32(o + 4, s.len, true);
+    dv.setUint32(o + 8, s.loop, true); dv.setUint32(o + 12, s.loop_len, true);
+    dv.setInt16(o + 16, s.h1, true); dv.setInt16(o + 18, s.h2, true);
+    dv.setUint16(o + 20, s.rate, true); dv.setUint16(o + 22, s.gain, true);
+    o += 24;
+  }
+
+  for (const ch of dataChunks) { out.set(ch, o); o += ch.length; }
+  return out;
+}
+
+function renderSmpZoneList() {
+  const N = ['C','C#','D','Eb','E','F','F#','G','Ab','A','Bb','B'];
+  $('smpZoneInfo').textContent = `${smpLoadedZones.length} zona(s) carregada(s) pronta(s) para conversão MSB1.`;
+  $('smpZoneList').innerHTML = smpLoadedZones.map((z, i) => {
+    const nm = N[z.rootMidi % 12] + (Math.floor(z.rootMidi / 12) - 1);
+    const dur = (z.pcm.length / z.rate).toFixed(2);
+    return `<div style="display:flex;justify-content:space-between;padding:3px 4px;border-bottom:1px solid #1a2438;">
+      <span><b>${z.name}</b> (${dur}s @ ${z.rate}Hz${z.useLoop?' · LOOP':''})</span>
+      <span>Nota: <input type="number" min="21" max="108" value="${z.rootMidi}" style="width:52px;padding:2px;" onchange="smpLoadedZones[${i}].rootMidi=+this.value;renderSmpZoneList();"> (${nm})</span>
+    </div>`;
+  }).join('');
+}
+
+async function handleSamplerFiles(files) {
+  if (!files || !files.length) return;
+  const first = files[0];
+  if (/\.sf2$/i.test(first.name)) {
+    try {
+      const buf = await first.arrayBuffer();
+      smpLoadedZones = parseSF2(buf);
+      $('smpName').value = first.name.replace(/\.sf2$/i, '').toUpperCase().replace(/[^A-Z0-9_]/g, '_').slice(0, 16);
+      renderSmpZoneList();
+      log(`SF2 carregado: ${first.name} (${smpLoadedZones.length} zonas únicas encontradas).`);
+    } catch (e) { log('Erro SF2: ' + e.message); }
+    return;
+  }
+  const ac = new (window.AudioContext || window.webkitAudioContext)();
+  const list = [];
+  for (const f of files) {
+    try {
+      const ab = await f.arrayBuffer();
+      const dec = await ac.decodeAudioData(ab);
+      const ch0 = dec.getChannelData(0);
+      const pcm = new Float32Array(ch0.length);
+      if (dec.numberOfChannels > 1) {
+        const ch1 = dec.getChannelData(1);
+        for (let i = 0; i < ch0.length; i++) pcm[i] = 0.5 * (ch0[i] + ch1[i]);
+      } else pcm.set(ch0);
+      list.push({ name: f.name.replace(/\.wav$/i, ''), rootMidi: parseNoteFromName(f.name), rate: dec.sampleRate, pcm, loopStart: 0, loopEnd: 0, useLoop: false });
+    } catch (e) { log(`Erro ao decodificar ${f.name}: ${e.message}`); }
+  }
+  smpLoadedZones = list.sort((a, b) => a.rootMidi - b.rootMidi);
+  renderSmpZoneList();
+  log(`WAVs carregados: ${smpLoadedZones.length} zona(s).`);
+}
+
+$('smpFile').onchange = e => handleSamplerFiles(e.target.files);
+$('smpDrop').ondragover = e => { e.preventDefault(); $('smpDrop').classList.add('drag'); };
+$('smpDrop').ondragleave = () => $('smpDrop').classList.remove('drag');
+$('smpDrop').ondrop = e => { e.preventDefault(); $('smpDrop').classList.remove('drag'); handleSamplerFiles(e.dataTransfer.files); };
+$('smpMaxZones').oninput = () => $('smpMaxZonesV').textContent = $('smpMaxZones').value;
+$('smpAtt').oninput = () => {
+  $('smpAttV').textContent = $('smpAtt').value;
+  if (midiOut) {
+    const a = +$('smpAtt').value, r = +$('smpRel').value;
+    midiOut.send([0xF0, 0x7D, 0x4D, 0x53, 0x64, a & 0x7F, (a >> 7) & 0x7F, r & 0x7F, (r >> 7) & 0x7F, 0xF7]);
+  }
+};
+$('smpRel').oninput = () => {
+  $('smpRelV').textContent = $('smpRel').value;
+  if (midiOut) {
+    const a = +$('smpAtt').value, r = +$('smpRel').value;
+    midiOut.send([0xF0, 0x7D, 0x4D, 0x53, 0x64, a & 0x7F, (a >> 7) & 0x7F, r & 0x7F, (r >> 7) & 0x7F, 0xF7]);
+  }
+};
+
+$('btnSmpBuildDL').onclick = () => {
+  try {
+    const msb = buildMSB1Binary();
+    const nm = ($('smpName').value.trim() || 'BANK') + '.MSB';
+    const blob = new Blob([msb], { type: 'application/octet-stream' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nm; a.click();
+    $('smpStatus').textContent = `Gerado ${nm} (${(msb.length/1024).toFixed(1)} KB) — copie para /BANKS/ no MicroSD!`;
+    log(`MSB1 gerado: ${nm} (${msb.length} bytes).`);
+  } catch (e) { $('smpStatus').textContent = 'Erro: ' + e.message; }
+};
+
+$('btnSmpSendUSB').onclick = async () => {
+  if (!midiOut) { $('smpStatus').textContent = 'Conecte o SMK-37 Pro via USB-MIDI primeiro!'; return; }
+  try {
+    const msb = buildMSB1Binary();
+    if (msb.length > 188416) throw new Error('Banco maior que 184 KB (reduza o limite de tamanho).');
+    $('smpStatus').textContent = `Enviando ${(msb.length/1024).toFixed(1)} KB para a RAM do SMK-37...`;
+    $('smpProgBar').style.width = '2%';
+    const sz = msb.length;
+    midiOut.send([0xF0, 0x7D, 0x4D, 0x53, 0x60, sz & 0x7F, (sz >> 7) & 0x7F, (sz >> 14) & 0x7F, (sz >> 21) & 0x7F, 0xF7]);
+    await new Promise(r => setTimeout(r, 30));
+    const CHUNK = 96; // 96 raw bytes -> 192 nibbles per SysEx packet
+    for (let off = 0; off < sz; off += CHUNK) {
+      const end = Math.min(sz, off + CHUNK);
+      const msg = [0xF0, 0x7D, 0x4D, 0x53, 0x61];
+      for (let i = off; i < end; i++) { msg.push((msb[i] >> 4) & 0x0F, msb[i] & 0x0F); }
+      msg.push(0xF7);
+      midiOut.send(msg);
+      $('smpProgBar').style.width = Math.round((end / sz) * 100) + '%';
+      if ((off / CHUNK) % 8 === 0) await new Promise(r => setTimeout(r, 8));
+    }
+    const a = +$('smpAtt').value, r = +$('smpRel').value;
+    midiOut.send([0xF0, 0x7D, 0x4D, 0x53, 0x62, a & 0x7F, (a >> 7) & 0x7F, r & 0x7F, (r >> 7) & 0x7F, 0xF7]);
+    $('smpProgBar').style.width = '100%';
+    $('smpStatus').textContent = `Enviado com sucesso (${(sz/1024).toFixed(1)} KB)! Toque no SMK-37 agora!`;
+    log(`MSB1 enviado para RAM do SMK-37 (${sz} bytes) e ativado ao vivo!`);
+  } catch (e) { $('smpStatus').textContent = 'Erro: ' + e.message; }
+};
 
 initUI();
 </script>

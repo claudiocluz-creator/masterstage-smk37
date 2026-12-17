@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MPL-2.0
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-JieLi-SDK-linking-exception
  * Master Stage Firmware — Stock SMK-37 Pro (NO MicroSD / NO 74HC14 hardware) End-to-End Test.
  *
  * Verifies 100% safe operation on an unmodded factory SMK-37 Pro board (PB5/PB6/PB7/PC8 original):

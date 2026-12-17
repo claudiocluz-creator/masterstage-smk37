@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MPL-2.0
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-JieLi-SDK-linking-exception
  * Master Stage Firmware — Phase 4 Host Unit Test:
  *  - Chord Detection (MAJ, MIN, 7, M7, m7, SUS, DIM) + Chord Pads + LOCK
  *  - Mini Arranger (.STY load, Sync Start, Intro->VarA->Fill->VarB->Ending, transposition, zero stuck notes)

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MPL-2.0
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-JieLi-SDK-linking-exception
  * Master Stage Firmware — 6-Operator FM Synthesizer Engine (DX7 .syx compatible, Phase 3). */
 #include <string.h>
 #include "dsp_math.h"

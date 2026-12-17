@@ -66,4 +66,6 @@ sh ./app/tests/run_tests.sh # executa os 21 testes (DSP, CPU budget, Flash, no-s
 
 ## Créditos e Licença
 
-Baseado em [Erik37](https://github.com/genkigenki/erik37), [fm1-base](https://github.com/charlesvestal/fm1-base) e [felucca-bsp](https://github.com/hugelton/felucca-bsp). Consulte `LICENSE` para detalhes.
+Licenciado sob **GPL-3.0-or-later** com **Exceção de Linkagem para o SDK Bluetooth da JieLi AC79** (consulte [`LICENSE`](LICENSE), [`LICENSES/JieLi-SDK-linking-exception.txt`](LICENSES/JieLi-SDK-linking-exception.txt) e [`LICENSING.md`](LICENSING.md)).
+
+Construído sobre a base **MPL-2.0** de [Erik37](https://github.com/genkigenki/erik37), [fm1-base](https://github.com/charlesvestal/fm1-base) e [felucca-bsp](https://github.com/hugelton/felucca-bsp).

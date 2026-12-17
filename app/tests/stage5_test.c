@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MPL-2.0
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-JieLi-SDK-linking-exception
  * Master Stage Firmware — Phase 5 Host Unit Test:
  *  - 16 FM presets, 12 VA presets, 8 Organ presets
  *  - 16 Editable User Patches in FL_DATA

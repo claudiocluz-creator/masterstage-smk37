@@ -1,40 +1,30 @@
 # Licensing
 
-**Erik37 is MPL-2.0** (full text in `LICENSE`), file by file: every source file carries an
-`SPDX-License-Identifier: MPL-2.0` header. That covers the firmware (`app/`), the tools (`tools/`, `host/`) and the
-design scripts and their images (`design/`).
+**Master Stage Firmware** (the combined work in this repository) is licensed under the **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)** — full text in [`LICENSE`](LICENSE) and [`LICENSES/GPL-3.0-or-later.txt`](LICENSES/GPL-3.0-or-later.txt) — **with the JieLi AC79 SDK Linking Exception** ([`LICENSES/JieLi-SDK-linking-exception.txt`](LICENSES/JieLi-SDK-linking-exception.txt), under GPL-3.0 Section 7) so that compiled firmware packages (`.fwsc` / `.bin`) may legally link JieLi's binary-only Bluetooth MIDI / Wi-Fi libraries (`btctrler.a`, `btstack.a`, `wl_rf_common.a`, etc.).
 
-## What Erik37 is built from
+Original Master Stage source files carry the header:
 
-| What | Licence | Where |
+```c
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-JieLi-SDK-linking-exception */
+```
+
+Per **MPL-2.0 Section 3.3 ("Distribution of a Larger Work")**, inherited files from Erik37, `fm1-base`, and `felucca-bsp` retain their original **`MPL-2.0`** license and headers ([`LICENSES/MPL-2.0.txt`](LICENSES/MPL-2.0.txt)).
+
+---
+
+## Component Breakdown
+
+| Component | License | Location |
 | --- | --- | --- |
-| fm1-base (the platform) and felucca-bsp (chip, board, update loader, packaging) | MPL-2.0 | `base/` and `base/bsp/` (git submodules); their own `LICENSING.md` lists what they are built from |
-| **The piano: "Salamander Grand Piano V3" by Alexander Holm** | **CC BY 3.0** | `app/assets/erik37.bank`, inside every package |
-| Cinzel (The Cinzel Project Authors), Libre Caslon Text (The Libre Caslon Text Project Authors) | SIL OFL 1.1 | `design/fonts/` (the TTF files and their licences); the firmware carries glyphs rasterised from them |
-| fm1-base's own fonts (Barlow Semi Condensed, for its platform screens) | SIL OFL 1.1 | `base/assets/fonts/` |
-| JieLi AC79 SDK files a package needs (`uboot.boot`, `cfg_tool.bin`, `eq_cfg_hw.bin`) | Apache-2.0 | read from your SDK checkout at build time; never in this repository |
+| **Master Stage engines, DSP, UI, SD loader, Arpeggiator/Sequencer & tests** (`eng_organ`, `eng_va`, `eng_fm`, `eng_ep`, `eng_fmdrum`, `stage_fx`, `stage_mix`, `stage_ui_modern`, `sd_*`, `arp_seq`, etc.) | **GPL-3.0-or-later WITH LicenseRef-JieLi-SDK-linking-exception** | `app/dsp/`, `app/stage/`, `app/sd/`, `app/seq/`, `app/tests/`, `docs/`, `tools/` |
+| **Erik37 base application & sampler core** (`app.c`, `boot.c`, `ui.c`, `draw.c`, `erk.c`, `erk_modal.c`, etc.) | **MPL-2.0** (combined under MPL-2.0 §3.3) | `app/` |
+| **`fm1-base` platform & `felucca-bsp` hardware layer** (chip, board, update loader, packaging, BLE shim) | **MPL-2.0** (and Apache-2.0 on JieLi SDK interface files) | `base/` and `base/bsp/` (see [`base/LICENSING.md`](base/LICENSING.md)) |
+| **Fonts** (Barlow Semi Condensed, Cinzel, Libre Caslon Text, Terminus) | **SIL OFL 1.1** | `design/fonts/`, `base/assets/fonts/` |
+| **JieLi AC79 SDK files & binary Bluetooth libraries** (`uboot.boot`, `cfg_tool.bin`, `eq_cfg_hw.bin`, `btctrler.a`, `btstack.a`, `wl_rf_common.a`) | **Apache-2.0** (binary-only libs; read from your local SDK checkout at build time, never committed here) | External `AC79_SDK` checkout (covered by the GPL-3.0 §7 Linking Exception) |
+| **Salamander Grand Piano V3** (optional legacy FM-1 bank only, not bundled in SMK-37 firmware) | **CC BY 3.0** (Alexander Holm) | `app/assets/erik37.bank` (FM-1 target only) |
 
-## The piano samples
+---
 
-The sound bank `app/assets/erik37.bank` is derived from the **Salamander Grand Piano V3** by **Alexander Holm**,
-licensed under the [Creative Commons Attribution 3.0 Unported licence](https://creativecommons.org/licenses/by/3.0/)
-(source: <https://archive.org/details/SalamanderGrandPianoV3>). It was changed for Erik37: 18 of the notes in 3 of
-the velocity layers chosen, folded to mono, trimmed at the hammer, resampled (22.05 to 32 kHz), looped with a
-crossfade after the attack, the decay taken out (the firmware puts it back per key) and ADPCM-compressed; the
-release noises shortened. The bank is a derivative of the recording and stays under CC BY 3.0.
+## Note on Third-Party GPL-3.0 Code & Bluetooth (`ble = true`)
 
-The firmware names the source and its licence on its ABOUT page. When you pass the firmware or the bank on, keep
-this attribution:
-
-> Piano samples: "Salamander Grand Piano V3" by Alexander Holm, CC BY 3.0
-> (https://creativecommons.org/licenses/by/3.0/), resampled, trimmed, looped and compressed for Erik37.
-
-The other candidate sources Erik37 was tried with, and their terms, are in `SOURCES.md`. Their samples are not in
-this repository.
-
-## The fonts
-
-Cinzel and Libre Caslon Text are under the SIL Open Font License 1.1 (`design/fonts/OFL-cinzel.txt`,
-`design/fonts/OFL-librecaslontext.txt`). The firmware embeds 4-bit bitmaps rendered from them
-(`app/tools/gen_assets.py`), which the OFL allows. The font software is not sold, and the Reserved Font Names are not
-used for anything derived.
+The JieLi SDK Linking Exception applies to the original Master Stage code written by this project's authors. If third-party **pure GPL-3.0** code (without a compatible linking exception) is ever added to a build, distributed binaries containing that code must be compiled with `ble = false` (without JieLi's binary-only Bluetooth libraries) unless the third-party copyright holder also grants a linking exception.

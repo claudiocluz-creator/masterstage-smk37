@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MPL-2.0
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-JieLi-SDK-linking-exception
  * Master Stage Firmware — Stage Performance, Organ Drawbars & System OLED Pages (Phase 5).
  *
  * Uses draw.c's banded RGB565 primitives (zero extra .pool RAM). Included in app/app.c. */
@@ -34,11 +34,10 @@ static const char *stage_fbank_name(stage_fader_bank_t b)
     }
 }
 
-/* 1. Main Stage Screen: Setlist, Mode/Engines, Chord, BPM/Arranger, 4 Faders + Soft Takeover arrows */
+/* 1. Main Stage Screen: Setlist, Mode/Engines, BPM, 4 Faders + Soft Takeover arrows */
 static void stage_page_main(const stage_mix_t *mix, const stage_ctrl_t *ctrl,
-                            const arranger_t *arr, const stage_setlist_store_t *sl)
+                            int bpm, const stage_setlist_store_t *sl)
 {
-    static const char *const NOTE_N[12] = {"C","C#","D","Eb","E","F","F#","G","Ab","A","Bb","B"};
     const setlist_slot_t *cur = &sl->slot[sl->active_slot & 15u];
     char line[36], num[12];
     int i;
@@ -54,18 +53,10 @@ static void stage_page_main(const stage_mix_t *mix, const stage_ctrl_t *ctrl,
     cat_s(line, "   B: "); cat_s(line, stage_eng_short((uint8_t)mix->slot[1].eng));
     text(14, 60, &F_TEXT12, line, IVORY, 0, 'l', 0.95f);
 
-    /* Detected Chord + Arranger BPM/Var */
+    /* BPM Status */
     line[0] = 0;
-    cat_s(line, NOTE_N[arr->chord.root % 12u]);
-    cat_s(line, " ");
-    cat_s(line, chord_qual_name(arr->chord.qual));
-    if (arr->chord.locked) cat_s(line, " [L]");
-    text(14, 82, &F_HEAD12, line, GOLD, 1, 'l', 1.0f);
-
-    line[0] = 0;
-    itoa_s((int)arr->bpm, num);
-    cat_s(line, num); cat_s(line, " BPM ");
-    cat_s(line, arr->running ? "RUN" : (arr->sync_start ? "SYNC" : "STOP"));
+    itoa_s(bpm, num);
+    cat_s(line, num); cat_s(line, " BPM");
     text(226, 82, &F_TEXT11, line, IVORY_DIM, 0, 'r', 0.9f);
 
     /* 4 Faders bar meters + Soft Takeover Pickup direction indicator (^ / v) */

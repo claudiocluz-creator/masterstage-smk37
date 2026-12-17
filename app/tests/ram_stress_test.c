@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MPL-2.0
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-JieLi-SDK-linking-exception
  * Master Stage Firmware — RAM, Stack & Worst-Case Polyphony/Subsystem Stress Test. */
 #include <stdio.h>
 #include <stdint.h>

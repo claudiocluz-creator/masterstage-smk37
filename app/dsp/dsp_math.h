@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MPL-2.0
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-JieLi-SDK-linking-exception
  * Master Stage Firmware — Shared Fixed-Point DSP Math (AC791N / pi32v2 safe).
  *
  * Rules enforced (base/bsp/docs/CPU.md):

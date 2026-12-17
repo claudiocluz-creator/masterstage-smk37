@@ -57,13 +57,17 @@ typedef struct {
     int32_t pl, pr;
     int32_t w0s, w1s, wend;     /* layer handover: start weights, the kept layer's final weight */
     uint32_t senv;              /* hybrid: the sampled attack's decay (the voice envelope is the damper only) */
+    uint32_t att_env, att_step; /* Multi-Zone Sampler custom attack ramp (Q15: 0..32767) */
     uint8_t key, state, flags, rel, keep;
+    uint8_t choke, ms_flags;    /* MSB1 choke group (1..15) and MS_KEY_* flags */
 #if ERK_MODAL
     erkm_voice mv;
 #endif
 } voice;
 
 static const erk_bank *bk;
+static const ms_bank *mbk;
+static int32_t smp_att_ms, smp_rel_ms;
 static erk_cfg cfg;
 static voice vc[ERK_NV];
 static int sus, soft, sost;
@@ -147,7 +151,8 @@ static inline __attribute__((always_inline)) int dec_one(stream *s)
 
 static void stream_start(stream *s, const erk_smp *m, int32_t w)
 {
-    s->base = bk->data + m->off;
+    const uint8_t *dbase = mbk ? mbk->data : bk->data;
+    s->base = dbase + m->off;
     s->loop = m->loop;
     s->loop_len = m->loop_len;
     s->lend = m->loop_len ? m->loop + m->loop_len : m->len;
@@ -332,7 +337,7 @@ static void noise(int key, uint32_t lvl)
 {
     const erk_smp *m;
     voice *v = alloc(ERK_VOICES + ERK_DYING, ERK_NV);
-    if (!bk->hdr->nrel || lvl < 64 || !v)            /* all busy: drop it (cutting one would click) */
+    if (!bk || !bk->hdr->nrel || lvl < 64 || !v)      /* all busy or MSB1 bank: drop it */
         return;
     m = &bk->rel[bk->key[key].rel < bk->hdr->nrel ? bk->key[key].rel : 0];
     memset(v, 0, sizeof *v);
@@ -385,22 +390,37 @@ void erk_note_on(int key, int vel)
     voice *v;
     int i, n = 0, nl;
     int32_t g, a;
-    key -= ERK_KEY0;
-    if (key < 0 || key >= ERK_KEYS || vel <= 0 || !bk)
+    int raw_midi = key;
+    uint8_t choke = 0u, mflags = 0u;
+    if (vel <= 0 || (!mbk && !bk))
         return;
     if (vel > 127)
         vel = 127;
-    pad_on(key, vel);
-    if (soft)                                         /* una corda: the hammer meets fewer strings */
-        vel = 1 + (vel * (32767 - ((st.una * 6553) >> 15))) / 32768;
-    k = &bk->key[key];
-    e = &bk->vel[vel];
-    nl = bk->hdr->nlayers;
+    if (mbk) {
+        k = ms_bank_key(mbk, raw_midi, &choke, &mflags);
+        if (!k)
+            return;
+        if (mbk->kind == MS_KIND_PIANO && raw_midi >= ERK_KEY0 && raw_midi < ERK_KEY0 + ERK_KEYS)
+            pad_on(raw_midi - ERK_KEY0, vel);
+        e = &mbk->vel[vel];
+        nl = (int)mbk->nlayers;
+        key = raw_midi;
+    } else {
+        key -= ERK_KEY0;
+        if (key < 0 || key >= ERK_KEYS)
+            return;
+        pad_on(key, vel);
+        if (soft)                                         /* una corda: the hammer meets fewer strings */
+            vel = 1 + (vel * (32767 - ((st.una * 6553) >> 15))) / 32768;
+        k = &bk->key[key];
+        e = &bk->vel[vel];
+        nl = bk->hdr->nlayers;
+    }
     for (i = 0; i < ERK_VOICES + ERK_DYING; i++) {
         voice *o = &vc[i];
         if (o->state == V_FREE)
             continue;
-        if (o->key == key && o->state != V_FADE) {    /* the same string struck again */
+        if ((o->key == key || (choke && o->choke == choke)) && o->state != V_FADE) {
             o->state = V_FADE;
             o->m = FADE_M;
         }
@@ -435,15 +455,17 @@ void erk_note_on(int key, int vel)
     }
     memset(v, 0, sizeof *v);
     v->key = (uint8_t)key;
-    v->flags = (uint8_t)(k->flags | (key_sost(key) ? F_SOST : 0));
+    v->flags = (uint8_t)(k->flags | ((!mbk && key_sost(key)) ? F_SOST : 0));
+    v->choke = choke;
+    v->ms_flags = mflags;
     v->rel = k->rel;
     v->inc = k->inc;
-    if (st.detune) {                                  /* vintage: the unisons a little apart, by key */
+    if (st.detune && !(mflags & MS_KEY_FIXED_PITCH)) { /* vintage: the unisons a little apart, by key */
         int32_t c = (int32_t)(((uint32_t)key * 2654435761u) >> 24) - 128;   /* -128..127 */
         v->inc = (uint32_t)((int32_t)v->inc + ((((int32_t)v->inc >> 4) * c * st.detune) >> 17));   /* +-detune/10 cents */
     }
-    s0 = &bk->smp[k->zone * nl + e->l0];
-    s1 = &bk->smp[k->zone * nl + e->l1];
+    s0 = mbk ? &mbk->smp[k->zone * nl + e->l0] : &bk->smp[k->zone * nl + e->l0];
+    s1 = mbk ? &mbk->smp[k->zone * nl + e->l1] : &bk->smp[k->zone * nl + e->l1];
     {   /* the CPU: at most ERK_XF_MAX notes crossfade two layers at once; the next ones take the nearer layer */
         int x = 0;
         for (i = 0; i < ERK_VOICES + ERK_DYING; i++)
@@ -477,6 +499,22 @@ void erk_note_on(int key, int vel)
     v->m2 = k->m2;
     v->mr1 = k->mr1;
     v->mr2 = k->mr2;
+    if (smp_att_ms > 2) {
+        int32_t blks = (smp_att_ms * (ERK_FS / ERK_BLOCK)) / 1000;
+        if (blks < 1) blks = 1;
+        v->att_env = 0u;
+        v->att_step = (uint32_t)(32767 / blks);
+        if (v->att_step < 1u) v->att_step = 1u;
+    } else {
+        v->att_env = 32767u;
+        v->att_step = 0u;
+    }
+    if (smp_rel_ms > 5) {
+        float blks = (float)smp_rel_ms * ((float)ERK_FS / (float)ERK_BLOCK) * 0.001f;
+        uint32_t mrel = (uint32_t)(exp2_f(-9.965784f / blks) * 1073741824.0f); /* -60 dB in smp_rel_ms */
+        if (mrel > (1u << 30) - 1024u) mrel = (1u << 30) - 1024u;
+        v->mr1 = v->mr2 = mrel;
+    }
     v->knee = k->knee;
     a = clampi((e->a * st.bscale) >> 12, 200, 16384);
     if (soft)
@@ -485,7 +523,12 @@ void erk_note_on(int key, int vel)
     v->a = a << 8;
     v->a_floor = (k->a_floor < a ? k->a_floor : a) << 8;
     v->dark = k->dark;
-    pan_of(key, &v->pl, &v->pr);
+    if (mbk) {
+        int pk = clampi(raw_midi - ERK_KEY0, 0, ERK_KEYS - 1);
+        pan_of(pk, &v->pl, &v->pr);
+    } else {
+        pan_of(key, &v->pl, &v->pr);
+    }
 #if ERK_MODAL
     if (cfg.mode != ERK_SAMPLED && cfg.modal) {       /* the partials carry the decay */
         erkm_start(&v->mv, cfg.modal, key, e->l0, e->l1, e->w, vel, soft);
@@ -506,12 +549,14 @@ void erk_note_on(int key, int vel)
 void erk_note_off(int key)
 {
     int i;
-    key -= ERK_KEY0;
-    if (key >= 0 && key < ERK_KEYS)
-        pad_off(key, sus || key_sost(key));
+    int match_key = mbk ? key : (key - ERK_KEY0);
+    if (key >= ERK_KEY0 && key < ERK_KEY0 + ERK_KEYS)
+        pad_off(key - ERK_KEY0, sus || key_sost(key - ERK_KEY0));
     for (i = 0; i < ERK_VOICES + ERK_DYING; i++) {
         voice *v = &vc[i];
-        if (v->key == key && v->state == V_ON) {
+        if (v->key == match_key && v->state == V_ON) {
+            if (v->ms_flags & MS_KEY_ONESHOT)
+                continue;                             /* one-shot drum/SFX: play to sample end */
             if (sus || (v->flags & F_SOST))
                 v->state = V_SUST;                    /* the pedal (or the sostenuto) holds its damper up */
             else
@@ -628,6 +673,13 @@ int erk_active(void)
     return n;
 }
 
+#if defined(BOARD_SMK37) && !defined(PLAT_HOST)
+#define ERK_NO_INTERNAL_FX 1
+#else
+#define ERK_NO_INTERNAL_FX 0
+#endif
+
+#if !ERK_NO_INTERNAL_FX
 /* ---------------------------------------------------------------- resonance: 12 combs at 11.025 kHz */
 
 #define NRES 12
@@ -787,6 +839,16 @@ static void rev_apply(void)                           /* the render, at a block'
     }
     rev_prev_l = rev_prev_r = 0;
 }
+#else
+static int32_t ped;
+static void rev_apply(void) {}
+float erk_room_seconds(int type, int size_q15)
+{
+    static const float ROOM_RT[4] = {0.0f, 1.1f, 2.2f, 3.8f};
+    if (type <= ERK_REV_OFF || type > ERK_REV_CHURCH) return 0.0f;
+    return ROOM_RT[type] * (0.5f + (float)size_q15 / 32768.0f);
+}
+#endif /* !ERK_NO_INTERNAL_FX */
 
 /* ---------------------------------------------------------------- the settings */
 
@@ -832,16 +894,40 @@ void erk_set_tone(int tone, int brilliance_q15, int una_q15)
 
 /* ---------------------------------------------------------------- render */
 
+void erk_set_sampler_env(int att_ms, int rel_ms)
+{
+    smp_att_ms = clampi(att_ms, 0, 2000);
+    smp_rel_ms = clampi(rel_ms, 0, 4000);
+}
+
+void erk_init_ms(const ms_bank *mb, const erk_cfg *c)
+{
+    erk_init(mb && !mb->is_msb1 ? &mb->legacy : 0, c);
+    if (mb && mb->is_msb1) {
+        mbk = mb;
+        bk = 0;
+        if (mb->kind != MS_KIND_PIANO) {
+            st.res_level = 0; /* no piano sympathetic string resonance on Brass/Strings/Drums */
+        }
+    }
+}
+
 void erk_init(const erk_bank *b, const erk_cfg *c)
 {
+#if !ERK_NO_INTERNAL_FX
     int i;
     int16_t *p = res_buf;
+#endif
     bk = b;
+    mbk = 0;
+    smp_att_ms = 0;
+    smp_rel_ms = 0;
     cfg = *c;
     memset(vc, 0, sizeof vc);
     pad_reset();
-    memset(res_buf, 0, sizeof res_buf);
     bend_q16 = 65536;
+#if !ERK_NO_INTERNAL_FX
+    memset(res_buf, 0, sizeof res_buf);
     for (i = 0; i < NRES; i++) {
         res_c[i].ln = p;
         res_c[i].len = res_len[i];
@@ -850,6 +936,7 @@ void erk_init(const erk_bank *b, const erk_cfg *c)
         res_c[i].g = 0;
         p += res_len[i];
     }
+#endif
     st.rev_type = cfg.reverb;
     st.rev_mix = cfg.rev_mix;
     st.res_level = cfg.res_level;
@@ -911,10 +998,34 @@ static void voice_block(voice *v, int32_t *L, int32_t *R)
         }
     }
     g = gain_of(v);
+    if (v->att_step > 0u && v->att_env < 32767u) {
+        v->att_env += v->att_step;
+        if (v->att_env > 32767u) v->att_env = 32767u;
+        g = (g * (int32_t)v->att_env) >> 15;
+    }
+#ifndef PLAT_HOST
+    /* Master Stage: lower post-attack looped sustain by 30% (0.70x) on Piano banks only */
+    if ((!mbk || mbk->kind == MS_KIND_PIANO) &&
+        v->nst > 0 && v->state != V_NOISE && v->st[0].loop_len > 0 && v->st[0].loop > 0) {
+        uint32_t pos = v->st[0].pos;
+        uint32_t lp = v->st[0].loop;
+        uint32_t ramp = 1024u;
+        if (pos >= lp) {
+            g = (g * 22938) >> 15;                    /* 70% (-30%) */
+        } else if (lp > ramp && pos > lp - ramp) {
+            uint32_t frac = pos - (lp - ramp);        /* 0..1024 */
+            int32_t mul = 32768 - (int32_t)((frac * 9830u) >> 10);
+            g = (g * mul) >> 15;
+        }
+    }
+#endif
     tl = g * v->pl;
     tr = g * v->pr;
-    if (v->state != V_NOISE && v->key < ERK_KEYS && g > lvl_acc[v->key])
-        lvl_acc[v->key] = (uint16_t)g;
+    if (v->state != V_NOISE && g > 0) {
+        int lk = mbk ? ((int)v->key - ERK_KEY0) : (int)v->key;
+        if (lk >= 0 && lk < ERK_KEYS && g > lvl_acc[lk])
+            lvl_acc[lk] = (uint16_t)g;
+    }
 #if ERK_MODAL
     if (cfg.mode == ERK_HYBRID && v->nst && v->state != V_NOISE) {
         int32_t k = (int32_t)v->blocks + 1 - HY_A, gs;
@@ -927,7 +1038,7 @@ static void voice_block(voice *v, int32_t *L, int32_t *R)
     }
 #endif
     inc = v->inc;
-    if (bend_q16 != 65536 && v->state != V_NOISE) {
+    if (bend_q16 != 65536 && v->state != V_NOISE && !(v->ms_flags & MS_KEY_FIXED_PITCH)) {
         inc = (inc * (uint32_t)(bend_q16 >> 2)) >> 14;
         if (inc > 0xFFFFu)
             inc = 0xFFFFu;                            /* stream_run: at most one source sample an output sample */
@@ -947,8 +1058,9 @@ static void voice_block(voice *v, int32_t *L, int32_t *R)
         if (cfg.mode == ERK_HYBRID)                   /* the partials fade in as the attack fades out */
             gm = fade(1, (int32_t)v->blocks + 1 - HY_A);
 #ifndef PLAT_HOST
-        /* Sync algorithmic tail fadeout to the piano note's own envelope so it ends together */
+        /* Sync algorithmic tail fadeout to the piano note's own envelope and attenuate by 30% */
         gm = (gm * (int32_t)(v->env >> 15)) >> 15;
+        gm = (gm * 22938) >> 15;
         if (!v->nst && (int32_t)v->blocks > HY_B && (v->env >> 15) < 600)
             gm = 0;
 #endif
@@ -1208,8 +1320,12 @@ void erk_render_gain(int32_t *lr, int frames, int32_t master_q12)
 {
     int f, i;
     for (f = 0; f < frames; f += ERK_BLOCK) {
-        int32_t L[ERK_BLOCK], R[ERK_BLOCK], rl[ERK_BLOCK], rr[ERK_BLOCK], wl[ERK_BLOCK], wr[ERK_BLOCK];
-        int32_t gt, mq, rlev;
+        int32_t L[ERK_BLOCK], R[ERK_BLOCK];
+#if !ERK_NO_INTERNAL_FX
+        int32_t rl[ERK_BLOCK], rr[ERK_BLOCK], wl[ERK_BLOCK], wr[ERK_BLOCK];
+        int32_t gt, rlev;
+#endif
+        int32_t mq;
         if (st.rev_dirty) {
             st.rev_dirty = 0;
             rev_apply();
@@ -1226,6 +1342,7 @@ void erk_render_gain(int32_t *lr, int frames, int32_t master_q12)
             eq_block(L, eq_l, st.g_lo, st.g_hi);
             eq_block(R, eq_r, st.g_lo, st.g_hi);
         }
+#if !ERK_NO_INTERNAL_FX
         /* resonance: the pedal sets the send and how long the strings ring (RT ~3.5 s down, ~0.1 s up) */
         send += (send_t - send) >> 3;
         gt = sus ? 32767 : 0;
@@ -1240,9 +1357,11 @@ void erk_render_gain(int32_t *lr, int frames, int32_t master_q12)
                 R[i] += (rr[i] * rlev) >> 10;
             }
         }
+#endif
         pad_block(L, R);                              /* (nothing while no pad note sounds) */
         if (clk_n > 0)
             click_block(L, R);
+#if !ERK_NO_INTERNAL_FX
         rev_mix += (st.rev_mix - rev_mix) >> 4;
         rev_w = (st.width >> 1) + 16384;
         if (rev_on) {
@@ -1252,6 +1371,7 @@ void erk_render_gain(int32_t *lr, int frames, int32_t master_q12)
                 R[i] += (wr[i] * rev_mix) >> 9;
             }
         }
+#endif
         mq = (st.master * clampi(master_q12, 0, 4096)) >> 15;   /* Q12 */
         for (i = 0; i < ERK_BLOCK; i++) {             /* 2^18 x Q12 -> 24 bit */
             lr[2 * (f + i)] = out24(L[i], mq);
@@ -1272,6 +1392,11 @@ void erk_ram(int *voices, int *modal_part, int *res, int *rev)
 #else
     *modal_part = 0;
 #endif
+#if !ERK_NO_INTERNAL_FX
     *res = (int)(sizeof res_buf + sizeof res_c);
     *rev = (int)(sizeof fdn_buf + sizeof ap_buf + sizeof pre_buf + sizeof fdn_lp);
+#else
+    *res = 0;
+    *rev = 0;
+#endif
 }

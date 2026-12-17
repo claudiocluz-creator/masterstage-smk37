@@ -9,9 +9,9 @@
 /* the SMK-37: asked by its printed names (in B_* / EN_* order: SCALE is SEL, CHORD ENV, ..., K6 SELECT) */
 static const char *const B_NAME[NB] = {"FX", "SCALE", "CHORD", "NOTE REPEAT", "PARA", "GLOBE", "PATCH", "BT",
                                         "ARP", "SEQ", "SEQ PLAY", "SEQ REC", "OCTAVE-", "OCTAVE+"};
-static const char *const E_NAME[NE] = {"K6", "K7", "K8", "K1", "K2", "K3", "K4"};
-#define PANEL_MAGIC 0x534D4B31u          /* "SMK1": never an FM-1 table; bump when PANEL_DEFAULT changes */
-#define PANEL_NBTN FM1_NBTN              /* boards/smk37/fm1_input.h: 18 buttons, 8 encoders (K5 is MASTER) */
+static const char *const E_NAME[NE] = {"K5", "K6", "K7", "K1", "K2", "K3", "K4"};
+#define PANEL_MAGIC 0x534D4B32u          /* "SMK2": K8 = MASTER, K1..K7 = 7 editable knobs */
+#define PANEL_NBTN FM1_NBTN              /* boards/smk37/fm1_input.h: 18 buttons, 8 encoders (K8 is MASTER) */
 #define PANEL_NENC FM1_NENC
 #else
 static const char *const B_NAME[NB] = {"FX", "SEL", "ENV", "LFO", "EDIT", "GLO", "HOME", "SAVE",
@@ -40,7 +40,7 @@ panel_t panel __attribute__((section(".noinit")));
 static const panel_t PANEL_DEFAULT = {
     PANEL_MAGIC,
     {14, 8, 9, 7, 13, 10, 12, 11, 6, 15, 16, 17, 4, 5},
-    {5, 6, 7, 0, 1, 2, 3},
+    {4, 5, 6, 0, 1, 2, 3},
     {1, 1, 1, 1, 1, 1, 1},
 };
 #else

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MPL-2.0
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-JieLi-SDK-linking-exception
  * Master Stage Firmware — MicroSD SPI1 Block Driver & Host Mock (Phase 2).
  *
  * Target (BOARD_SMK37 && !PLAT_HOST): drives SPI1 via boards/smk37/fm1_sd_hw.h (m-bootloader mod).

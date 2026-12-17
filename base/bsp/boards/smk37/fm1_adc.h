@@ -10,7 +10,7 @@
 /* the battery comes from mux C; the FM-1's MASTER pot is knob K5 here, as a
  * virtual pot (0..1023, 24 a detent; starts at 724: master_q12 2048, the FM-1 default) */
 enum { FM1_ADC_BATT = 3, FM1_ADC_MASTER = 4 };
-#define SMK_ENC_MASTER 4u          /* K5: K1..K4 are the page's knobs (KNOB 1..4), K5..K8 the FM-1's top row */
+#define SMK_ENC_MASTER 7u          /* K8: Master Volume (K1..K7 are the 7 editable knobs!) */
 static int32_t smk_master = 724;
 static void fm1_adc_init(void) {}
 static int32_t fm1_enc_take(uint32_t e);

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MPL-2.0
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-JieLi-SDK-linking-exception
  * Master Stage Firmware — Master FX Chain, 4-Band EQ & Soft-Limiter (Phase 5 Final).
  * Pure 32-bit fixed-point per-sample loops (zero inline 64-bit multiplies, AC791N / pi32v2 safe). */
 #include <string.h>
@@ -318,7 +318,7 @@ void stage_fx_process_24(stage_fx_t *fx, int32_t *lr, uint32_t frames)
             r += (rr * rv_mix_q15) >> 15;
         }
 
-        /* 5. Stereo Output Compressor / Continuous Soft-Knee Limiter (ZERO step cliff!) */
+        /* 5. Stereo Output Compressor / Continuous Soft-Knee Limiter (ZERO step cliff + 24-bit transparent bypass!) */
         if (do_lim) {
             int32_t al = l < 0 ? -l : l;
             int32_t ar = r < 0 ? -r : r;
@@ -333,6 +333,10 @@ void stage_fx_process_24(stage_fx_t *fx, int32_t *lr, uint32_t frames)
                 tgt_g = (24576 * 32767) / (24576 + over);
             }
             fx->lim_gain += (tgt_g - fx->lim_gain) >> 4;
+            /* Pure 24-bit transparent pass-through when dry and below limiter threshold */
+            if (!eq_active && !do_mod && !do_ch && !do_dl && !do_rv &&
+                fx->lim_gain >= 32760 && pk <= 28672)
+                continue;
             l = (l * fx->lim_gain) >> 15;
             r = (r * fx->lim_gain) >> 15;
             /* C1-continuous soft knee above +/-28672: smoothly approaches +/-32767 with zero jump */

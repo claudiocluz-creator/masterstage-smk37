@@ -15,8 +15,6 @@
 #include "sd/sd_fat32.c"
 #include "sd/sd_loader.c"
 #include "stage/stage_ctrl.c"
-#include "seq/chord_detect.c"
-#include "seq/arranger.c"
 #include "seq/arp_seq.c"
 #include "stage/stage_setlist.c"
 #include "stage/stage_user_patches.c"
@@ -275,27 +273,28 @@ static stage_mix_t stage_mix PLAT_POOL;
 static stage_fx_t stage_fx PLAT_POOL;
 static fmdrum_state_t stage_fmdrum PLAT_POOL;
 static stage_ctrl_t stage_ctrl;
-static arranger_t stage_arr PLAT_POOL;
 static arp_t stage_arp;
 static seq_lite_t stage_seq PLAT_POOL;
 static stage_setlist_store_t stage_setlist;
 static stage_user_patches_t stage_upatches PLAT_POOL;
 static uint8_t stage_preset_idx[6];      /* last preset chosen per engine (1..5) */
 static uint8_t stage_preset_b_idx[6];    /* last preset chosen per engine for Slot B */
-static uint8_t stage_pad_mode;           /* 0=Setlist RGB, 1=FM Drums (16pc), 2=Arranger */
+static uint8_t stage_pad_mode;           /* 0=Setlist RGB, 1=FM Drums (16pc) */
 static uint8_t stage_edit_slot;          /* 0 = editing Slot A, 1 = editing Slot B (Layer/Split) */
 static uint8_t stage_fx_sub;             /* 0..6: Mix, Rotary, Chorus, Delay, Reverb, EQ 4B, Insert */
-static uint8_t stage_para_sub;           /* 0..2: engine parameter subpages */
+static uint8_t stage_para_sub;           /* 0..6: engine parameter subpages */
 static uint8_t stage_split_learn;        /* 1 while SCALE held: next key sets split_note */
 static uint8_t stage_split_set;          /* 1 if a key set split_note during this SCALE hold */
-static uint8_t stage_chord_sig;          /* cached live chord signature for auto-redraw */
 static uint8_t stage_sys_sub;            /* 0 = System, 1 = Tuning, 2 = Shortcuts Help */
 #if SMK_NATIVE_STAGE
-static uint8_t stage_chord_pads;         /* 1 = CHORD button active (pads 0..7 select chord quality) */
+static uint8_t stage_chord_pads;         /* reserved */
+static uint8_t org_pad_active = 7u;      /* 0..6 = instant drawbar preset on Pads 1-7, 7 = CURRENT (Pad 8) */
+static uint8_t org_pad_saved[9];         /* saved user drawbars before picking a pad registration */
+static uint8_t org_pad_has_saved;
 static uint32_t stage_para_at;           /* long-press timer for PARA (save FM drum kit) */
 static uint8_t stage_para_saved;
 #endif
-static uint8_t piano_bank_is_m1;         /* 0 = Salamander Grand, 1 = Korg M1 Piano (M1_BANK) */
+static uint8_t piano_bank_is_m1;         /* 0 = Active Sampler/SD Bank, 1 = Built-in M1_BANK */
 static uint8_t syx_ui_dirty;             /* set by app_sysex() to refresh screen & toast in input() */
 static void stage_select_piano_bank(int use_m1);
 #endif
@@ -456,8 +455,6 @@ static void stage_route_note_on(int note, int vel)
         syx_ui_dirty = 2u; /* trigger SPLIT AT toast in main loop */
         return;
     }
-    /* Live chord recognition on every played note (even with Arranger stopped) */
-    chord_key_on(&stage_arr.chord, note);
     if (stage_seq.recording)
         seq_lite_input_note(&stage_seq, note, vel);
     if (!stage_ctrl_local_effective(&stage_ctrl))
@@ -473,7 +470,6 @@ static void stage_route_note_on(int note, int vel)
 
 static void stage_route_note_off(int note)
 {
-    chord_key_off(&stage_arr.chord, note);
     if (stage_mix.slot[0].eng == ENG_SAMPLER || erk_active() > 0)
         erk_note_off(note);
     if (stage_mix.slot[0].eng != ENG_SAMPLER || stage_mix_active_voices(&stage_mix) > 0)
@@ -513,10 +509,16 @@ static void keybed_poll(void)
     au.held = now;
     jack_poll();
     {
+        static int32_t last_mw = -1;
         int32_t pw, mw;
         if (plat_wheels(&pw, &mw)) {
-            if (stage_mix.slot[0].eng == ENG_ORGAN)
-                organ_set_rotary_mod(&stage_mix.slot[0].u.organ, (int)mw);
+            if (last_mw < 0)
+                last_mw = mw;
+            else if (mw != last_mw) {
+                last_mw = mw;
+                if (stage_mix.slot[0].eng == ENG_ORGAN)
+                    organ_set_rotary_mod(&stage_mix.slot[0].u.organ, (int)mw);
+            }
             au.sus_wheel = (set.flags & SF_WHEEL) ? wheel_sustain(mw) : 0;   /* (off by default: a wheel left up
                                                                                * held every note) */
             bend_set(pw < -PITCH_DEAD ? (int)pw + PITCH_DEAD : pw > PITCH_DEAD ? (int)pw - PITCH_DEAD : 0,
@@ -675,16 +677,68 @@ static void stage_fmdrum_load(void)
         fmdrum_factory_kit(&stage_fmdrum.kit);
 }
 
+static ms_bank usb_ms_bank;
+static uint32_t usb_msb_pos, usb_msb_expected;
+static const erk_cfg ENGINE;
+
 int app_sysex(const uint8_t *p, uint32_t n)
 {
     uint8_t prev_eng = (uint8_t)stage_mix.slot[0].eng;
+    /* Master Stage Multi-Zone Sampler (MSB1) live USB-MIDI RAM Upload: F0 7D 4D 53 <cmd> ... F7 */
+    if (n >= 6u && p[0] == 0xF0u && p[1] == 0x7Du && p[2] == 0x4Du && p[3] == 0x53u) {
+        uint8_t cmd = p[4];
+        if (cmd == 0x60u && n >= 10u) {
+            /* Start MSB1 upload: 4 x 7-bit size bytes */
+            uint32_t sz = (uint32_t)(p[5] & 0x7Fu) | ((uint32_t)(p[6] & 0x7Fu) << 7) |
+                          ((uint32_t)(p[7] & 0x7Fu) << 14) | ((uint32_t)(p[8] & 0x7Fu) << 21);
+            uint8_t ack[7] = {0xF0u, 0x7Du, 0x4Du, 0x53u, 0x63u, 0u, 0xF7u};
+            if (sz > 16u && sz <= SD_ARENA_BYTES) {
+                erk_panic();
+                usb_msb_pos = 0u;
+                usb_msb_expected = sz;
+                ack[5] = 1u;
+            }
+            plat_sysex_send(ack, 7u);
+            return 1;
+        } else if (cmd == 0x61u && n >= 8u) {
+            /* Data chunk: pairs of nibbles (hi, lo) -> raw bytes into sd_sample_arena */
+            uint8_t *dst = sd_loader_arena_ptr();
+            uint32_t i;
+            for (i = 5u; i + 1u < n - 1u && usb_msb_pos < SD_ARENA_BYTES; i += 2u) {
+                dst[usb_msb_pos++] = (uint8_t)(((p[i] & 0x0Fu) << 4) | (p[i + 1u] & 0x0Fu));
+            }
+            return 1;
+        } else if (cmd == 0x62u && n >= 10u) {
+            /* Commit & activate live MSB1 bank from RAM arena */
+            int att_ms = (int)(p[5] & 0x7Fu) | ((int)(p[6] & 0x7Fu) << 7);
+            int rel_ms = (int)(p[7] & 0x7Fu) | ((int)(p[8] & 0x7Fu) << 7);
+            uint8_t ack[7] = {0xF0u, 0x7Du, 0x4Du, 0x53u, 0x63u, 0u, 0xF7u};
+            if (usb_msb_pos >= 16u && ms_bank_open(&usb_ms_bank, sd_loader_arena_ptr(), usb_msb_pos) == 0) {
+                erk_init_ms(&usb_ms_bank, &ENGINE);
+                erk_set_sampler_env(att_ms, rel_ms);
+                stage_mix_set_slot(&stage_mix, 0, ENG_SAMPLER, 0, 0);
+                syx_ui_dirty = 1u;
+                ack[5] = 1u;
+            }
+            plat_sysex_send(ack, 7u);
+            return 1;
+        } else if (cmd == 0x64u && n >= 10u) {
+            /* Live Sampler Attack/Release envelope update (ms) */
+            int att_ms = (int)(p[5] & 0x7Fu) | ((int)(p[6] & 0x7Fu) << 7);
+            int rel_ms = (int)(p[7] & 0x7Fu) | ((int)(p[8] & 0x7Fu) << 7);
+            erk_set_sampler_env(att_ms, rel_ms);
+            return 1;
+        }
+    }
     int rc = stage_sysex_handle(p, n, &stage_mix, &stage_fx, &stage_fmdrum, &stage_upatches, &stage_setlist,
                                 sd_spi_ready(), plat_sysex_send, stage_save_upatches, stage_save_setlist, stage_save_fmdrum);
     if (rc && (uint8_t)stage_mix.slot[0].eng != prev_eng) {
         if (stage_mix.slot[0].eng != ENG_SAMPLER)
             erk_all_off();
         if (stage_mix.slot[0].eng == ENG_ORGAN) {
-            stage_fx.p.reverb_mix = 0u;
+            stage_fx.p.reverb_mix  = 22u;
+            stage_fx.p.reverb_size = 42u;
+            stage_fx.p.reverb_damp = 62u;
             stage_fx_clear(&stage_fx);
         }
         syx_ui_dirty = 1u;
@@ -694,23 +748,8 @@ int app_sysex(const uint8_t *p, uint32_t n)
 
 void app_tick(void)
 {
-    arranger_tick_ms(&stage_arr, 1u);
     arp_tick_ms(&stage_arp, 1u);
     seq_lite_tick_ms(&stage_seq, 1u);
-}
-
-static void stage_arr_cb(void *ctx, sty_track_t trk, int note, int vel)
-{
-    (void)ctx;
-    if (trk == STY_TRK_DRUM && !stage_fmdrum.use_pcm_sd) {
-        if (vel > 0)
-            (void)fmdrum_note_on(&stage_fmdrum, note, vel);
-        return;
-    }
-    if (vel > 0)
-        stage_mix_slot_note_on(&stage_mix, 2, note, vel);
-    else
-        stage_mix_slot_note_off(&stage_mix, 2, note);
 }
 
 static void stage_arp_cb(void *ctx, int note, int vel)
@@ -797,12 +836,26 @@ void app_init(void)
         stage_mix_init(&stage_mix);
         stage_fx_init(&stage_fx);
         stage_ctrl_init(&stage_ctrl);
-        arranger_init(&stage_arr, stage_arr_cb, 0);
         arp_init(&stage_arp, stage_arp_cb, 0);
         seq_lite_init(&stage_seq, stage_arp_cb, 0);
 #if FM1B_BLE
         plat_ble_enable(stage_setlist.ble_enabled);
 #endif
+#if SMK_NATIVE_STAGE
+        /* SMK-37 Pro: M1_BANK is the built-in Flash fallback (ERK_BANK Salamander removed to free 39.7 KB Flash) */
+        (void)sd_loader_init(&sd_ld, M1_BANK, (uint32_t)sizeof(M1_BANK));
+        (void)sd_loader_load_bank(&sd_ld, 0u, "/BANKS/PIANO.MSB", 1, plat_yield);
+        mb = sd_loader_bank(&sd_ld, 0u);
+        erk_bank_open(&bank_m1, M1_BANK);
+        if (mb && !mb->is_msb1)
+            bank = mb->legacy;
+        else
+            bank = bank_m1;
+        if (mb && mb->is_msb1)
+            erk_init_ms(mb, &ENGINE);
+        else
+            erk_init(&bank, &ENGINE);
+#else
         (void)sd_loader_init(&sd_ld, ERK_BANK, (uint32_t)sizeof(ERK_BANK));
         (void)sd_loader_load_bank(&sd_ld, 0u, "/BANKS/PIANO.MSB", 1, plat_yield);
         mb = sd_loader_bank(&sd_ld, 0u);
@@ -811,11 +864,16 @@ void app_init(void)
         else
             erk_bank_open(&bank, ERK_BANK);
         erk_bank_open(&bank_m1, M1_BANK);
+        if (mb && mb->is_msb1)
+            erk_init_ms(mb, &ENGINE);
+        else
+            erk_init(&bank, &ENGINE);
+#endif
     }
 #else
     erk_bank_open(&bank, ERK_BANK);
-#endif
     erk_init(&bank, &ENGINE);
+#endif
     apply_settings();
 #if SMK_NATIVE_STAGE
     stage_apply_piano_voicing(0);
@@ -1132,36 +1190,54 @@ static void knobs_of(int page, knob_t *k)
                 k[3].label = "mod";    itoa_s((int)pc->mod_index, k[3].value); k[3].amt = pc->mod_index / 100.0f;
             }
         } else if (stage_mix.slot[0].eng == ENG_ORGAN) {
-            const organ_params_t *p = &stage_mix.slot[0].u.organ.p;
-            if (stage_para_sub == 1u || stage_para_sub == 2u) {
-                static const char *const DBL[9] = {"16'", "5 1/3", "8'", "4'", "2 2/3", "2'", "1 3/5", "1 1/3", "1'"};
-                int base = (stage_para_sub == 1u) ? 0 : 5;
+            static const char *const DBL[9] = {"16'", "5 1/3", "8'", "4'", "2 2/3", "2'", "1 3/5", "1 1/3", "1'"};
+            const organ_state_t *og = &stage_mix.slot[0].u.organ;
+            const organ_params_t *p = &og->p;
+            if (stage_para_sub == 0u) {
+                /* 1/4 DRAW 1-7: K1..K4 = 16', 5-1/3', 8', 4' */
                 int j;
                 for (j = 0; j < 4; j++) {
-                    k[j].label = DBL[base + j];
-                    itoa_s((int)p->drawbar[base + j], k[j].value);
-                    k[j].amt = p->drawbar[base + j] / 8.0f;
+                    k[j].label = DBL[j];
+                    itoa_s((int)p->drawbar[j], k[j].value);
+                    k[j].amt = p->drawbar[j] / 8.0f;
                 }
-            } else if (stage_para_sub == 3u) {
-                /* 4/4 PREAMP + LESLIE 122 CABINET ("Cola" de pré-amplificador) */
-                const organ_state_t *og = &stage_mix.slot[0].u.organ;
-                k[0].label = "glue"; pct_text(k[0].value, og->pre_glue);   k[0].amt = og->pre_glue / 100.0f;
-                k[1].label = "cab";  pct_text(k[1].value, og->cab_tone);   k[1].amt = og->cab_tone / 100.0f;
-                k[2].label = "body"; pct_text(k[2].value, og->cab_body);   k[2].amt = og->cab_body / 100.0f;
-                k[3].label = "horn"; pct_text(k[3].value, og->horn_depth); k[3].amt = og->horn_depth / 100.0f;
+            } else if (stage_para_sub == 1u) {
+                /* 2/4 DB8-9+B3: K1..K4 = 1-1/3', 1', CLICK, PERC */
+                k[0].label = DBL[7]; itoa_s((int)p->drawbar[7], k[0].value); k[0].amt = p->drawbar[7] / 8.0f;
+                k[1].label = DBL[8]; itoa_s((int)p->drawbar[8], k[1].value); k[1].amt = p->drawbar[8] / 8.0f;
+                k[2].label = "click"; itoa_s((int)p->key_click, k[2].value); k[2].amt = p->key_click / 100.0f;
+                k[3].label = "perc";
+                cat_s(k[3].value, !p->perc_on ? "OFF" : p->perc_3rd ? "3RD" : "2ND");
+                k[3].n = 3; k[3].cur = !p->perc_on ? 0 : p->perc_3rd ? 2 : 1;
+            } else if (stage_para_sub == 2u) {
+                /* 3/4 PRE+LESL: K1..K4 = AO-28, CAB, BODY, TAPE */
+                k[0].label = "ao-28";
+                if (og->pre_glue == 0) cat_s(k[0].value, "OFF"); else pct_text(k[0].value, og->pre_glue);
+                k[0].amt = og->pre_glue / 100.0f;
+                k[1].label = "cab";
+                if (og->cab_tone == 0) cat_s(k[1].value, "OFF"); else pct_text(k[1].value, og->cab_tone);
+                k[1].amt = og->cab_tone / 100.0f;
+                k[2].label = "body"; pct_text(k[2].value, og->cab_body); k[2].amt = og->cab_body / 100.0f;
+                k[3].label = "tape";
+                if (og->tape_warm == 0) cat_s(k[3].value, "OFF"); else pct_text(k[3].value, og->tape_warm);
+                k[3].amt = og->tape_warm / 100.0f;
             } else {
+                /* 4/4 DRIVE+ROT: K1..K4 = DRIVE, AMP (122/JCM900), OD BAS, OD MID */
+                int ob = (int)og->od_bass - 5, om = (int)og->od_mid - 5;
                 k[0].label = "drive";
                 if (p->drive == 0) cat_s(k[0].value, "OFF"); else itoa_s((int)p->drive, k[0].value);
                 k[0].amt = p->drive / 100.0f;
-                k[1].label = "rotary";
-                cat_s(k[1].value, !p->rotary_on ? "OFF" : p->rotary_fast ? "FAST" : "SLOW");
-                k[1].n = 3; k[1].cur = !p->rotary_on ? 0 : p->rotary_fast ? 2 : 1;
-                k[2].label = "perc";
-                cat_s(k[2].value, !p->perc_on ? "OFF" : p->perc_3rd ? "3RD" : "2ND");
-                k[2].n = 3; k[2].cur = !p->perc_on ? 0 : p->perc_3rd ? 2 : 1;
-                k[3].label = "click";
-                itoa_s((int)p->key_click, k[3].value);
-                k[3].amt = p->key_click / 100.0f;
+                k[1].label = "amp";
+                cat_s(k[1].value, og->od_type ? "MAJOR" : "122");
+                k[1].n = 2; k[1].cur = og->od_type ? 1 : 0;
+                k[2].label = "od bas";
+                if (ob > 0) cat_s(k[2].value, "+");
+                { char nb[8]; itoa_s(ob, nb); cat_s(k[2].value, nb); }
+                k[2].amt = og->od_bass / 10.0f;
+                k[3].label = "od mid";
+                if (om > 0) cat_s(k[3].value, "+");
+                { char nb[8]; itoa_s(om, nb); cat_s(k[3].value, nb); }
+                k[3].amt = og->od_mid / 10.0f;
             }
         } else if (stage_mix.slot[0].eng == ENG_VA) {
             const va_state_t *vs = &stage_mix.slot[0].u.va;
@@ -1268,8 +1344,8 @@ static void knobs_of(int page, knob_t *k)
         if (stage_fx_sub == 1u) {
             /* 2/7 Dedicated ROTARY / LESLIE edit page */
             const organ_state_t *og = &stage_mix.slot[0].u.organ;
-            int shz = og->rot_slow_dhz ? (int)og->rot_slow_dhz : 24;
-            int fhz = og->rot_fast_dhz ? (int)og->rot_fast_dhz : 70;
+            int shz = og->rot_slow_dhz ? (int)og->rot_slow_dhz : 8;
+            int fhz = og->rot_fast_dhz ? (int)og->rot_fast_dhz : 68;
             char t[8];
             k[0].label = "rotary";
             cat_s(k[0].value, !og->p.rotary_on ? "OFF" : og->p.rotary_fast ? "FAST" : "SLOW");
@@ -1410,7 +1486,9 @@ static void knob_turn(int page, int i, int d)
                 if (!es) {
                     if (ne == ENG_ORGAN) {
                         stage_reset_eq_flat();
-                        stage_fx.p.reverb_mix = 0u;
+                        stage_fx.p.reverb_mix  = 22u;
+                        stage_fx.p.reverb_size = 42u;
+                        stage_fx.p.reverb_damp = 62u;
                         stage_fx_clear(&stage_fx);
                     } else if (ne == ENG_SAMPLER) {
                         stage_apply_piano_voicing((int)ptab[ENG_SAMPLER]);
@@ -1457,26 +1535,28 @@ static void knob_turn(int page, int i, int d)
             fmdrum_edit_knob(&stage_fmdrum, (stage_para_sub == 1u ? 4 : 0) + i, d * 2);
             fmdrum_trigger_piece(&stage_fmdrum, (int)stage_fmdrum.last_piece, 100);
         } else if (stage_mix.slot[0].eng == ENG_ORGAN) {
-            organ_params_t *p = &stage_mix.slot[0].u.organ.p;
-            if (stage_para_sub == 1u || stage_para_sub == 2u) {
-                int idx = (stage_para_sub == 1u ? 0 : 5) + i;
-                organ_set_drawbar(&stage_mix.slot[0].u.organ, idx, (int)p->drawbar[idx] + d);
-            } else if (stage_para_sub == 3u) {
-                organ_state_t *og = &stage_mix.slot[0].u.organ;
+            organ_state_t *og = &stage_mix.slot[0].u.organ;
+            organ_params_t *p = &og->p;
+            if (stage_para_sub == 0u) {
+                organ_set_drawbar(og, i, (int)p->drawbar[i] + d);
+            } else if (stage_para_sub == 1u) {
+                if (i == 0) organ_set_drawbar(og, 7, (int)p->drawbar[7] + d);
+                else if (i == 1) organ_set_drawbar(og, 8, (int)p->drawbar[8] + d);
+                else if (i == 2) p->key_click = (uint8_t)clamp((int)p->key_click + d * 4, 0, 100);
+                else if (i == 3) {
+                    int pc = clamp((!p->perc_on ? 0 : p->perc_3rd ? 2 : 1) + d, 0, 2);
+                    p->perc_on = (uint8_t)(pc > 0); p->perc_3rd = (uint8_t)(pc == 2);
+                }
+            } else if (stage_para_sub == 2u) {
                 if (i == 0) og->pre_glue = (uint8_t)clamp((int)og->pre_glue + d * 4, 0, 100);
                 else if (i == 1) og->cab_tone = (uint8_t)clamp((int)og->cab_tone + d * 4, 0, 100);
                 else if (i == 2) og->cab_body = (uint8_t)clamp((int)og->cab_body + d * 4, 0, 100);
-                else if (i == 3) og->horn_depth = (uint8_t)clamp((int)og->horn_depth + d * 4, 0, 100);
+                else if (i == 3) og->tape_warm = (uint8_t)clamp((int)og->tape_warm + d * 4, 0, 100);
             } else {
                 if (i == 0) p->drive = (uint8_t)clamp((int)p->drive + d * 2, 0, 100);
-                else if (i == 1) {
-                    int r = clamp((!p->rotary_on ? 0 : p->rotary_fast ? 2 : 1) + d, 0, 2);
-                    p->rotary_on = (uint8_t)(r > 0); p->rotary_fast = (uint8_t)(r == 2);
-                    stage_mix.slot[0].u.organ.rot_mod = p->rotary_fast ? 127u : 0u;
-                } else if (i == 2) {
-                    int pc = clamp((!p->perc_on ? 0 : p->perc_3rd ? 2 : 1) + d, 0, 2);
-                    p->perc_on = (uint8_t)(pc > 0); p->perc_3rd = (uint8_t)(pc == 2);
-                } else if (i == 3) p->key_click = (uint8_t)clamp((int)p->key_click + d * 4, 0, 100);
+                else if (i == 1) og->od_type = (uint8_t)clamp((int)og->od_type + d, 0, 1);
+                else if (i == 2) og->od_bass = (uint8_t)clamp((int)og->od_bass + d, 0, 10);
+                else if (i == 3) og->od_mid = (uint8_t)clamp((int)og->od_mid + d, 0, 10);
             }
         } else if (stage_mix.slot[0].eng == ENG_VA) {
             va_state_t *vs = &stage_mix.slot[0].u.va;
@@ -1570,10 +1650,10 @@ static void knob_turn(int page, int i, int d)
             } else if (i == 1) {
                 og->p.drive = (uint8_t)clamp((int)og->p.drive + d * 2, 0, 100);
             } else if (i == 2) {
-                int cur = og->rot_slow_dhz ? (int)og->rot_slow_dhz : 24;
+                int cur = og->rot_slow_dhz ? (int)og->rot_slow_dhz : 8;
                 og->rot_slow_dhz = (uint8_t)clamp(cur + d * 2, 5, 60);
             } else if (i == 3) {
-                int cur = og->rot_fast_dhz ? (int)og->rot_fast_dhz : 70;
+                int cur = og->rot_fast_dhz ? (int)og->rot_fast_dhz : 68;
                 og->rot_fast_dhz = (uint8_t)clamp(cur + d * 2, 40, 100);
             }
         } else if (stage_fx_sub == 2u) {
@@ -1762,10 +1842,17 @@ static void lights(uint32_t pads_held)
             r = held ? 255 : sel ? 60 : 12;
             g = held ? 230 : sel ? 170 : 65;
             b = held ? 255 : sel ? 255 : 150;
-        } else if (stage_pad_mode == 2u) {
-            r = held ? 255 : (p < 4 ? 20 : 150);
-            g = held ? 255 : (p < 4 ? 190 : 110);
-            b = held ? 255 : (p < 4 ? 80 : 25);
+        } else if (stage_pad_mode == 0u && stage_mix.slot[0].eng == ENG_ORGAN && p < 8) {
+            int sel = (p == (int)org_pad_active);
+            if (p == 7) {
+                r = held ? 255 : sel ? 40  : 10;
+                g = held ? 255 : sel ? 220 : 55;
+                b = held ? 255 : sel ? 170 : 45;
+            } else {
+                r = held ? 255 : sel ? 255 : 80;
+                g = held ? 240 : sel ? 180 : 38;
+                b = held ? 200 : sel ? 45  : 5;
+            }
         } else {
             stage_setlist_pad_rgb(&stage_setlist, p, held || p == (int)stage_setlist.active_slot, &r, &g, &b);
         }
@@ -1782,7 +1869,7 @@ static void lights(uint32_t pads_held)
         if (stage_chord_pads) lb |= 1u << B_ENV;
         if (stage_arp.enabled) lb |= 1u << B_ARP;
         if (stage_pad_mode > 0u) lb |= 1u << B_SEQ;
-        if (stage_arr.running) lb |= LED_PLAY_GREEN;
+        if (stage_seq.playing) lb |= LED_PLAY_GREEN;
         if (ui.pd_latch[PD_SUS]) lb |= 1u << B_REC;
         if (stage_setlist.ble_enabled) lb |= 1u << B_SAVE;
         if (set.octave < 0) lb |= 1u << B_OCTDN;
@@ -1891,23 +1978,37 @@ static void pads_input(void)
             ui.pads_done &= ~b;
             ui.pad_at[p] = now;
 #if SMK_NATIVE_STAGE
-            if (stage_chord_pads && p < 8) {
-                chord_pad_press(&stage_arr.chord, p);
-                app_say("CHORD PAD", chord_qual_name(stage_arr.chord.qual));
-                ui.pads_done |= b;
-                ui.full = 1;
-            } else if (stage_pad_mode == 1u) {
+            if (stage_pad_mode == 1u) {
                 fmdrum_trigger_piece(&stage_fmdrum, p, 115);
                 ui.pads_done |= b;
                 if (ui.page == PG_STAGE || ui.page == PG_PARA) ui.full = 1;
-            } else if (stage_pad_mode == 2u) {
-                if (p < 4) arranger_request_section(&stage_arr, (sty_section_t)p);
-                else if (p == 4) arranger_request_section(&stage_arr, STY_SEC_FILL);
-                else if (p == 5) arranger_start(&stage_arr, 1);
-                else if (p == 6) arranger_request_section(&stage_arr, STY_SEC_ENDING);
-                else if (p == 7) arranger_stop(&stage_arr);
-                else fmdrum_trigger_piece(&stage_fmdrum, p, 110);
-                app_say("ARRANGER", p < 4 ? "VARIATION" : p == 4 ? "FILL" : p == 7 ? "STOP" : "SECTION");
+            } else if (stage_pad_mode == 0u && stage_mix.slot[0].eng == ENG_ORGAN && p < 8) {
+                static const uint8_t ORG_PAD_DB[7][9] = {
+                    {8,0,0,0,0,0,0,0,0}, /* Pad 1: Sub Bass */
+                    {8,0,0,0,0,0,0,0,8}, /* Pad 2: Whistle 16+1 */
+                    {8,8,8,0,0,0,0,0,0}, /* Pad 3: Jazz 888 */
+                    {8,8,8,8,0,0,0,0,0}, /* Pad 4: Blues/Rock 8888 */
+                    {8,0,0,0,0,8,8,8,8}, /* Pad 5: Bright Reed */
+                    {8,8,8,6,4,2,4,6,8}, /* Pad 6: Smooth Comp */
+                    {8,8,8,8,8,8,8,8,8}, /* Pad 7: Full Shout */
+                };
+                static const char *const ORG_PAD_LBL[8] = {
+                    "800000000", "800000008", "888000000", "888800000",
+                    "800008888", "888642468", "888888888", "CURRENT"
+                };
+                organ_state_t *og = &stage_mix.slot[0].u.organ;
+                int k;
+                if (p < 7) {
+                    if (org_pad_active == 7u || !org_pad_has_saved) {
+                        for (k = 0; k < 9; k++) org_pad_saved[k] = og->p.drawbar[k];
+                        org_pad_has_saved = 1u;
+                    }
+                    for (k = 0; k < 9; k++) organ_set_drawbar(og, k, ORG_PAD_DB[p][k]);
+                } else if (org_pad_has_saved) {
+                    for (k = 0; k < 9; k++) organ_set_drawbar(og, k, org_pad_saved[k]);
+                }
+                org_pad_active = (uint8_t)p;
+                app_say("DRAWBARS", ORG_PAD_LBL[p]);
                 ui.pads_done |= b;
                 ui.full = 1;
             }
@@ -1981,7 +2082,9 @@ static void pads_input(void)
                         stage_setlist.active_slot = (uint8_t)p;
                         if (slp->eng_a != ENG_SAMPLER) erk_all_off();
                         if (slp->eng_a == ENG_ORGAN) {
-                            stage_fx.p.reverb_mix = 0u;
+                            stage_fx.p.reverb_mix  = 22u;
+                            stage_fx.p.reverb_size = 42u;
+                            stage_fx.p.reverb_damp = 62u;
                             stage_fx_clear(&stage_fx);
                         }
                         stage_mix_set_mode(&stage_mix, (stage_perf_mode_t)slp->perf_mode, slp->split_note);
@@ -2079,24 +2182,36 @@ static void cc_controls(uint32_t now)
         int32_t e = plat_enc(ENC[i]);
         if (!e) continue;
 #if SMK_NATIVE_STAGE
-        /* On Organ Drawbar screen, K6/K7/K8 directly edit Drawbars 5, 6, 7 (2-2/3', 2', 1-3/5') alongside K1..K4! */
-        if (ui.page == PG_PARA && stage_pad_mode != 1u && stage_mix.slot[0].eng == ENG_ORGAN && (stage_para_sub == 1u || stage_para_sub == 2u)) {
-            static const char *const DBN[3] = {"DB5 2-2/3'", "DB6 2'", "DB7 1-3/5'"};
-            int db_idx = 4 + i; /* K6->DB5(4), K7->DB6(5), K8->DB7(6) */
-            int nv = clamp((int)stage_mix.slot[0].u.organ.p.drawbar[db_idx] + (int)e, 0, 8);
-            char nb[8];
-            organ_set_drawbar(&stage_mix.slot[0].u.organ, db_idx, nv);
-            itoa_s(nv, nb);
-            app_say(DBN[i], nb);
+        /* Option 3: On Organ PARA screens, K5/K6/K7 directly edit bottom-row parameters (K8 = MASTER) */
+        if (ui.page == PG_PARA && stage_pad_mode != 1u && stage_mix.slot[0].eng == ENG_ORGAN) {
+            organ_state_t *og = &stage_mix.slot[0].u.organ;
+            organ_params_t *p = &og->p;
+            int d = (int)e;
+            if (stage_para_sub == 0u) {
+                int db_idx = 4 + i; /* K5->DB5(4), K6->DB6(5), K7->DB7(6) */
+                organ_set_drawbar(og, db_idx, (int)p->drawbar[db_idx] + d);
+            } else if (stage_para_sub == 1u) {
+                if (i == 0) p->perc_fast = (uint8_t)clamp((int)p->perc_fast + d, 0, 1);
+                else if (i == 1) p->perc_soft = (uint8_t)clamp((int)p->perc_soft + d, 0, 1);
+                else if (i == 2) og->cv_mode = (uint8_t)clamp((int)og->cv_mode + d, 0, 6);
+            } else if (stage_para_sub == 2u) {
+                if (i == 0) og->horn_bal = (uint8_t)clamp((int)og->horn_bal + d, 0, 12);
+                else if (i == 1) og->rot_width = (uint8_t)clamp((int)og->rot_width + d * 4, 0, 100);
+                else if (i == 2) og->xt_leak = (uint8_t)clamp((int)og->xt_leak + d * 4, 0, 100);
+            } else {
+                if (i == 0) og->od_treb = (uint8_t)clamp((int)og->od_treb + d, 0, 10);
+                else if (i == 1) og->rot_slow_dhz = (uint8_t)clamp((int)og->rot_slow_dhz + d, 5, 60);
+                else if (i == 2) og->rot_fast_dhz = (uint8_t)clamp((int)og->rot_fast_dhz + d * 2, 40, 100);
+            }
+            ui.active = 4 + i;
             ui.full = 1;
             continue;
         }
         if (stage_ctrl.knob_mode == KNOB_MODE_ENGINE) {
-            /* Global muscle-memory knobs: K6 = BPM, K7 = Slot B Volume, K8 = Master Reverb */
+            /* Global muscle-memory knobs: K5 = BPM, K6 = Slot B Volume, K7 = Master Reverb (K8 = Master Vol) */
             char nb[12];
             if (i == 0) {
-                int bpm = clamp((int)stage_arr.bpm + (int)e * 2, 40, 220);
-                arranger_set_bpm(&stage_arr, (uint8_t)bpm);
+                int bpm = clamp((int)stage_arp.bpm + (int)e * 2, 40, 220);
                 stage_arp.bpm = (uint8_t)bpm;
                 set.bpm = (uint8_t)bpm;
                 itoa_s(bpm, nb);
@@ -2283,22 +2398,16 @@ static void input(void)
         stage_arp.mode = (arp_mode_t)((stage_arp.mode + 1) % 5);
         app_say("ARP MODE", AN[stage_arp.mode]);
     }
-    if (down & (1u << B_SEQ)) { /* SEQ -> cycle 16 Pads mode: Setlist / FM Drums / Arranger */
-        static const char *const PM[3] = {"SETLIST RGB", "FM DRUM KIT", "ARRANGER"};
-        stage_pad_mode = (uint8_t)((stage_pad_mode + 1u) % 3u);
+    if (down & (1u << B_SEQ)) { /* SEQ -> toggle 16 Pads mode: Setlist RGB / FM Drum Kit */
+        static const char *const PM[2] = {"SETLIST RGB", "FM DRUM KIT"};
+        stage_pad_mode = (uint8_t)((stage_pad_mode + 1u) % 2u);
         stage_chord_pads = 0u;
         app_say("PADS MODE", PM[stage_pad_mode]);
         ui.full = 1;
     }
-    if (down & (1u << B_PLAY)) { /* SEQ PLAY -> Arranger (in Arranger mode) OR Overdub MIDI Looper Play/Stop */
-        if (stage_pad_mode == 2u) {
-            if (stage_arr.running) arranger_stop(&stage_arr);
-            else arranger_start(&stage_arr, 0);
-            app_say("ARRANGER", stage_arr.running ? "PLAYING" : "STOPPED");
-        } else {
-            seq_lite_play(&stage_seq, !stage_seq.playing);
-            app_say("LOOPER", stage_seq.playing ? "PLAYING" : "STOPPED");
-        }
+    if (down & (1u << B_PLAY)) { /* SEQ PLAY -> Overdub MIDI Looper Play/Stop */
+        seq_lite_play(&stage_seq, !stage_seq.playing);
+        app_say("LOOPER", stage_seq.playing ? "PLAYING" : "STOPPED");
         ui.full = 1;
     }
     if (down & (1u << B_REC)) { /* SEQ REC -> Overdub Looper REC toggle (hold >0.8s = Undo / Clear) */
@@ -2355,15 +2464,8 @@ static void input(void)
             app_say("STAGE", stage_eng_short((uint8_t)stage_mix.slot[0].eng));
         }
     }
-    /* Live chord ring auto-refresh when played chord changes */
+    /* < >: instant Prev/Next Preset; FADER BANK: Soft Takeover bank; KNOB BANK: Knob Latch */
     {
-        uint8_t sig = (uint8_t)((stage_arr.chord.root & 0x0Fu) | ((stage_arr.chord.qual & 0x0Fu) << 4));
-        if (sig != stage_chord_sig) {
-            stage_chord_sig = sig;
-            if (ui.page == PG_STAGE) ui.full = 1;
-        }
-    }
-    {   /* < >: instant Prev/Next Preset; FADER BANK: Soft Takeover bank; KNOB BANK: Knob Latch */
         uint32_t sb = plat_smk_buttons(), sd = sb & ~ui.sbtn;
         if (sd & (1u << SB_LEFT))  knob_turn(PG_STAGE, 1, -1);
         if (sd & (1u << SB_RIGHT)) knob_turn(PG_STAGE, 1, +1);
@@ -2434,14 +2536,6 @@ static void input(void)
             app_say("SPLIT AT", sb);
         } else {
             app_say("STAGE", stage_eng_short((uint8_t)stage_mix.slot[0].eng));
-        }
-    }
-    /* Live chord ring auto-refresh when played chord changes */
-    {
-        uint8_t sig = (uint8_t)((stage_arr.chord.root & 0x0Fu) | ((stage_arr.chord.qual & 0x0Fu) << 4));
-        if (sig != stage_chord_sig) {
-            stage_chord_sig = sig;
-            if (ui.page == PG_STAGE) ui.full = 1;
         }
     }
     {                                         /* < >: pages; FADER BANK: Soft Takeover bank; KNOB BANK: Knob Latch */
@@ -2624,7 +2718,7 @@ static void draw_subpage_full_band(void)
         if (stage_pad_mode == 1u)
             stage_page_fmdrum(&stage_fmdrum);
         else
-            stage_page_main(&stage_mix, &stage_ctrl, &stage_arr, &stage_setlist);
+            stage_page_main(&stage_mix, &stage_ctrl, (int)stage_arp.bpm, &stage_setlist);
     } else if (ui.page == PG_PARA)
         stage_page_params(&stage_mix, &stage_fmdrum, (int)stage_pad_mode, set.tone, set.brill, set.reso, set.layer);
     else if (ui.page == PG_FX)
@@ -2697,7 +2791,7 @@ static void draw_page(void)
         ms_ui.active = ui.active;
         ms_ui.mix = &stage_mix;
         ms_ui.ctrl = &stage_ctrl;
-        ms_ui.arr = &stage_arr;
+        ms_ui.bpm = (int)stage_arp.bpm;
         ms_ui.sl = &stage_setlist;
         ms_ui.fx = &stage_fx;
         ms_ui.drum = &stage_fmdrum;
@@ -2708,7 +2802,7 @@ static void draw_page(void)
         ms_ui.fx_sub = (int)stage_fx_sub;
         ms_ui.para_sub = (int)stage_para_sub;
         ms_ui.sys_sub = (int)stage_sys_sub;
-        ms_ui.beat_pulse = (stage_arr.running || stage_arp.enabled) ? ((plat_ms() / 250u) & 1u) : 0;
+        ms_ui.beat_pulse = (stage_seq.playing || stage_arp.enabled) ? ((plat_ms() / 250u) & 1u) : 0;
         ms_ui.octave = set.octave;
         ms_ui.voices = (stage_mix.slot[0].eng == ENG_SAMPLER) ? erk_active() : stage_mix_active_voices(&stage_mix);
         ms_ui.sustain_on = ui.pd_latch[PD_SUS] || au.sus_now >= 64;
@@ -2724,6 +2818,68 @@ static void draw_page(void)
         ms_ui.toast0 = (ui.msg_until && plat_ms() < ui.msg_until) ? ui.msg[0] : 0;
         ms_ui.toast1 = (ui.msg_until && plat_ms() < ui.msg_until) ? ui.msg[1] : 0;
         knobs_of(ui.page, ms_ui.k);
+        ms_ui.has_k2 = 0;
+        if (ui.page == PG_PARA && stage_pad_mode != 1u && stage_mix.slot[0].eng == ENG_ORGAN) {
+            static const char *const DBB[3] = {"2 2/3", "2'", "1 3/5"};
+            static const char *const CVN[7] = {"OFF", "V1", "V2", "V3", "C1", "C2", "C3"};
+            const organ_state_t *og = &stage_mix.slot[0].u.organ;
+            const organ_params_t *p = &og->p;
+            knob_t *k2 = ms_ui.k2;
+            int j, mpct = (int)((plat_master() * 100u + 2048u) / 4096u);
+            if (mpct > 100) mpct = 100;
+            for (j = 0; j < 4; j++) {
+                k2[j].label = 0; k2[j].value[0] = 0; k2[j].amt = -1.0f; k2[j].n = 0; k2[j].cur = 0;
+            }
+            if (stage_para_sub == 0u) {
+                for (j = 0; j < 3; j++) {
+                    k2[j].label = DBB[j];
+                    itoa_s((int)p->drawbar[4 + j], k2[j].value);
+                    k2[j].amt = p->drawbar[4 + j] / 8.0f;
+                }
+            } else if (stage_para_sub == 1u) {
+                int cvm = og->cv_mode > 6 ? 6 : (int)og->cv_mode;
+                k2[0].label = "p.dec";  cat_s(k2[0].value, p->perc_fast ? "FAST" : "SLOW"); k2[0].n = 2; k2[0].cur = p->perc_fast ? 1 : 0;
+                k2[1].label = "p.soft"; cat_s(k2[1].value, p->perc_soft ? "SOFT" : "NORM"); k2[1].n = 2; k2[1].cur = p->perc_soft ? 1 : 0;
+                k2[2].label = "c/v";    cat_s(k2[2].value, CVN[cvm]); k2[2].n = 7; k2[2].cur = cvm;
+            } else if (stage_para_sub == 2u) {
+                int hb = (int)og->horn_bal - 6;
+                char nb[8];
+                k2[0].label = "horn";
+                if (hb > 0) cat_s(k2[0].value, "+");
+                itoa_s(hb, nb); cat_s(k2[0].value, nb); cat_s(k2[0].value, "dB");
+                k2[0].amt = og->horn_bal / 12.0f;
+                k2[1].label = "width";
+                if (og->rot_width == 0) cat_s(k2[1].value, "MONO"); else pct_text(k2[1].value, og->rot_width);
+                k2[1].amt = og->rot_width / 100.0f;
+                k2[2].label = "leak";
+                if (og->xt_leak == 0) cat_s(k2[2].value, "OFF"); else pct_text(k2[2].value, og->xt_leak);
+                k2[2].amt = og->xt_leak / 100.0f;
+            } else {
+                int ot = (int)og->od_treb - 5;
+                int rs = (int)og->rot_slow_dhz, rf = (int)og->rot_fast_dhz;
+                char nb[8];
+                k2[0].label = "od trb";
+                if (ot > 0) cat_s(k2[0].value, "+");
+                itoa_s(ot, nb); cat_s(k2[0].value, nb);
+                k2[0].amt = og->od_treb / 10.0f;
+                k2[1].label = "r.slow";
+                itoa_s(rs / 10, nb); cat_s(k2[1].value, nb); cat_s(k2[1].value, ".");
+                itoa_s(rs % 10, nb); cat_s(k2[1].value, nb); cat_s(k2[1].value, "Hz");
+                k2[1].amt = (float)(rs - 5) / 55.0f;
+                k2[2].label = "r.fast";
+                if (rf >= 100) {
+                    cat_s(k2[2].value, "10Hz");
+                } else {
+                    itoa_s(rf / 10, nb); cat_s(k2[2].value, nb); cat_s(k2[2].value, ".");
+                    itoa_s(rf % 10, nb); cat_s(k2[2].value, nb); cat_s(k2[2].value, "Hz");
+                }
+                k2[2].amt = (float)(rf - 40) / 60.0f;
+            }
+            k2[3].label = "master";
+            pct_text(k2[3].value, mpct);
+            k2[3].amt = mpct / 100.0f;
+            ms_ui.has_k2 = 1;
+        }
         ms_render_screen(ms_page_cb);
     }
     return;

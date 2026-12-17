@@ -68,9 +68,12 @@ def main():
     dec_in, dec_out = dl[0][2], dl[-1][2]
     decf = lambda r: dec_in / 2 + (dec_out - dec_in) * (r + 1) / (32 * r)   # a source sample, R + 1 runs a call
     dec = round(decf(R), 1)
-    rl = loops(f["res_block"])
-    res = (rl[-1][2] - rl[0][2] + 12 * rl[0][2]) / 4.0      # outer once, the inner 12 times, every 4th sample
-    rev = loops(f["rev_block"])[-1][2] / 2.0
+    if "res_block" in f:
+        rl = loops(f["res_block"])
+        res = (rl[-1][2] - rl[0][2] + 12 * rl[0][2]) / 4.0      # outer once, the inner 12 times, every 4th sample
+    else:
+        res = 0.0
+    rev = loops(f["rev_block"])[-1][2] / 2.0 if "rev_block" in f else 0.0
     eq = 2.0 * one("eq_block")
     rg = loops(f["erk_render_gain"])
     outer = rg[-1]

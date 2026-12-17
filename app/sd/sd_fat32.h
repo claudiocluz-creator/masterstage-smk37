@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MPL-2.0
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-JieLi-SDK-linking-exception
  * Master Stage Firmware — Lean Read-Only FAT32 Filesystem (Phase 2).
  *
  * Supports 8.3 paths (e.g. "/BANKS/PIANO.MSB", "/DX7/ROM1A.SYX", "/STYLES/SAMBA.STY"),

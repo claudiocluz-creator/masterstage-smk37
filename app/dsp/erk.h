@@ -6,6 +6,7 @@
 #define ERK_H
 #include <stdint.h>
 #include "erk_bank.h"
+#include "ms_bank.h"
 #ifndef ERK_MODAL
 #define ERK_MODAL 0            /* the hybrid and modelled modes: the host prototype only */
 #endif
@@ -45,6 +46,8 @@ typedef struct {
 } erk_cfg;
 
 void erk_init(const erk_bank *b, const erk_cfg *cfg);
+void erk_init_ms(const ms_bank *mb, const erk_cfg *cfg); /* Generalized Multi-Zone Sampler (MSB1 + ERK1) */
+void erk_set_sampler_env(int att_ms, int rel_ms);        /* 0 = bank native; >0 = custom Attack/Release ms */
 void erk_note_on(int key, int vel);           /* MIDI key, velocity 1..127 */
 void erk_note_off(int key);
 void erk_sustain(int val);                    /* 0..127: half pedal in between */

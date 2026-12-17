@@ -21,6 +21,18 @@ BOARD=smk37 "$PY" base/tools/build.py app --host
 BOARD=fm1 "$PY" base/tools/build.py app --host
 mkdir -p build/masterstage
 rm -f build/masterstage/*.fwsc
-cp app/build/smk37/*.fwsc app/build/smk37-elite/*.fwsc app/build/smk37-mke/*.fwsc build/masterstage/
-for f in app/build/masterstage*.fwsc; do cp "$f" "build/masterstage/$(basename "$f" | sed 's/^masterstage/masterstage-fm1/')"; done
+BUILD_NUM_FILE="build/masterstage/.build_num"
+BUILD_NUM=0
+[ -f "$BUILD_NUM_FILE" ] && BUILD_NUM="$(cat "$BUILD_NUM_FILE" 2>/dev/null || echo 0)"
+BUILD_NUM=$((BUILD_NUM + 1))
+printf '%d\n' "$BUILD_NUM" > "$BUILD_NUM_FILE"
+BTAG="$(printf 'b%03d-%s' "$BUILD_NUM" "$(date +%Y%m%d-%H%M)")"
+H_PRO="$(sha256sum app/build/smk37/masterstage-smk37.fwsc | cut -c1-6)"
+H_ELI="$(sha256sum app/build/smk37-elite/masterstage-smk37-elite.fwsc | cut -c1-6)"
+H_MKE="$(sha256sum app/build/smk37-mke/masterstage-smk37-mke.fwsc | cut -c1-6)"
+H_FM1="$(sha256sum app/build/masterstage.fwsc | cut -c1-6)"
+cp app/build/smk37/masterstage-smk37.fwsc             "build/masterstage/masterstage-smk37-${BTAG}-${H_PRO}.fwsc"
+cp app/build/smk37-elite/masterstage-smk37-elite.fwsc "build/masterstage/masterstage-smk37-elite-${BTAG}-${H_ELI}.fwsc"
+cp app/build/smk37-mke/masterstage-smk37-mke.fwsc     "build/masterstage/masterstage-smk37-mke-${BTAG}-${H_MKE}.fwsc"
+cp app/build/masterstage.fwsc                         "build/masterstage/masterstage-fm1-${BTAG}-${H_FM1}.fwsc"
 (cd build/masterstage && sha256sum *.fwsc > SHA256SUMS && cat SHA256SUMS)

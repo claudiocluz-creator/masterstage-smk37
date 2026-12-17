@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MPL-2.0
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-JieLi-SDK-linking-exception
  * Master Stage Firmware — Phase 2 Host Unit Test (FAT32 + SD Loader + MSB1/ERK1 + Flash Fallback). */
 #define SD_HOST_TEST 1
 #include <stdio.h>

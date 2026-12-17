@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MPL-2.0
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-JieLi-SDK-linking-exception
  * Master Stage Firmware — Phase 3 Host Unit Test:
  *  - Tonewheel Organ (drawbars, percussion, drive, Rotary/Leslie Mod Wheel ramp)
  *  - 6-Op FM Synth + 4,104-byte DX7 .syx parser
@@ -65,7 +65,7 @@ int main(void)
     {
         int32_t spd_slow = mix.slot[0].u.organ.horn_spd;
         stage_mix_mod_wheel(&mix, 127); /* fast rotary */
-        for (b = 0; b < 80; b++) {
+        for (b = 0; b < 600; b++) { /* ~0.43s of ~1s Leslie mechanical ramp */
             memset(L, 0, sizeof L); memset(R, 0, sizeof R);
             stage_mix_render_block(&mix, L, R);
             eL += energy_of(L, DSP_BLOCK);

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MPL-2.0
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-JieLi-SDK-linking-exception
  * Master Stage Firmware — On-Demand SD Bank Loader & .pool Sample Arena (Phase 2).
  *
  * Manages the 256 KiB sd_sample_arena in .pool RAM, partitions it dynamically across active
