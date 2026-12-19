@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """
-Local-only SF2 -> 2-Layer Mixed-Rate MSB1 Flash Bank Converter (Option A: ~206 KB total).
+Local-only SF2 -> 2-Layer Mixed-Rate MSB1 Flash Bank Converter (Option A: ~120 KB total).
 Converts user's local SoundFonts into C header arrays inside app/dsp/local_banks/ (gitignored):
-  1. NORD PIANO 5          (~82 KB, 7 zones x 2 layers: mp 16 kHz + ff 22-30 kHz hybrid, 40/60 body-retention)
-  2. NORD GRAND 1 (Stg 2)  (~82 KB, 7 zones x 2 layers: mp 16 kHz + ff 22-30 kHz hybrid, 40/60 body-retention)
-  3. STEREO BRASS ENS      (~64 KB, 8 zones x 2 layers: mp 16 kHz + hybrid HD, flat-splice loops)
+  1. NORD GRAND 1 (Stg 2)  (~82 KB, 7 zones x 2 layers: mp 16 kHz + ff 22-30 kHz hybrid, 40/60 body-retention)
+  2. STEREO BRASS ENS      (~64 KB, 8 zones x 2 layers: mp 16 kHz + hybrid HD, flat-splice loops)
+
+Piano 1 (Nord Piano 5 + LX5 Concert Piano Layer 0, ~174 KB) was removed to free Flash; see
+app/app.c's MS_LOCAL_NPRESETS (now 3: Nord Grand 1, Brass Ens, SD / USB RAM).
 """
 import os, struct, zipfile, math
 import numpy as np
@@ -455,18 +457,9 @@ def write_c_header(path, sym, blob):
 def main():
     dl = '/mnt/c/Users/Cláudio/Downloads' if os.name != 'nt' else r'C:\Users\Cláudio\Downloads'
     out_dir = '/mnt/f/Smk37 Firmmaster/app/dsp/local_banks' if os.name != 'nt' else r'f:\Smk37 Firmmaster\app\dsp\local_banks'
-    print('Converting 3 local SoundFonts (Option A: 2-layer mixed-rate + body-retention)...')
-
-    with zipfile.ZipFile(os.path.join(dl, 'NORD_PIANO_5.zip')) as z:
-        z_np5 = parse_sf2_zones(z.read('NORD PIANO 5.sf2'))
-    # Layer 0 (16 kHz warm body) for Piano 1 is pulled from the LX5 Concert Piano instead of the
-    # Nord Piano 5 itself: LX5 has a real dedicated recording at every one of our 7 target roots
-    # (no pitch-shift needed), vs. Nord Piano 5's own already-reused zones.
-    with zipfile.ZipFile(os.path.join(dl, 'LX5_ConcertPiano_QRS.sf2.zip')) as z:
-        z_lx5 = parse_sf2_zones(z.read('LX5_ConcertPiano_QRS.sf2'))
-    b_np5 = build_msb1_2layer('NORD PIANO 5', z_np5, [33, 45, 54, 62, 70, 79, 91], 48, 112, 170 * 1024,
-        is_brass=False, zones_l0=z_lx5)
-    write_c_header(os.path.join(out_dir, 'nord_piano5_bank.h'), 'LOCAL_NORD_P5', b_np5)
+    print('Converting 2 local SoundFonts (Option A: 2-layer mixed-rate + body-retention)...')
+    # Piano 1 (Nord Piano 5 + LX5 Concert Piano Layer 0) was dropped to free ~174 KB Flash;
+    # app/app.c's MS_LOCAL_NPRESETS is now 3: Nord Grand 1, Brass Ens, SD / USB RAM.
 
     with zipfile.ZipFile(os.path.join(dl, 'Nord_Stage_2_Grand_piano_1.zip')) as z:
         z_ng1 = parse_sf2_zones(z.read('Grand 1 Piano Nord Stage 2.sf2'))
@@ -481,8 +474,8 @@ def main():
         [36, 42, 48, 54, 60, 66, 72, 78], 80, 127, 64 * 1024, is_brass=True)
     write_c_header(os.path.join(out_dir, 'brass_ens_bank.h'), 'LOCAL_BRASS_ENS', b_brs)
 
-    tot = len(b_np5) + len(b_ng1) + len(b_brs)
-    print(f'TOTAL 3 local Flash banks: {tot} B ({tot/1024:.1f} KB)')
+    tot = len(b_ng1) + len(b_brs)
+    print(f'TOTAL 2 local Flash banks: {tot} B ({tot/1024:.1f} KB)')
 
 if __name__ == '__main__':
     main()
