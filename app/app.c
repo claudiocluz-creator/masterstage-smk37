@@ -807,9 +807,6 @@ int app_sysex(const uint8_t *p, uint32_t n)
         if (stage_mix.slot[0].eng != ENG_SAMPLER)
             erk_all_off();
         if (stage_mix.slot[0].eng == ENG_ORGAN) {
-            stage_fx.p.reverb_mix  = 22u;
-            stage_fx.p.reverb_size = 42u;
-            stage_fx.p.reverb_damp = 62u;
             stage_fx_clear(&stage_fx);
         }
         syx_ui_dirty = 1u;
@@ -1642,9 +1639,6 @@ static void knob_turn(int page, int i, int d)
                 if (!es) {
                     if (ne == ENG_ORGAN) {
                         stage_reset_eq_flat();
-                        stage_fx.p.reverb_mix  = 22u;
-                        stage_fx.p.reverb_size = 42u;
-                        stage_fx.p.reverb_damp = 62u;
                         stage_fx_clear(&stage_fx);
                     } else if (ne == ENG_SAMPLER) {
                         stage_apply_piano_voicing((int)ptab[ENG_SAMPLER]);
@@ -2392,9 +2386,6 @@ static void pads_input(void)
                             stage_setlist.active_slot = (uint8_t)p;
                             if (slp->eng_a != ENG_SAMPLER) erk_all_off();
                             if (slp->eng_a == ENG_ORGAN) {
-                                stage_fx.p.reverb_mix  = 22u;
-                                stage_fx.p.reverb_size = 42u;
-                                stage_fx.p.reverb_damp = 62u;
                                 stage_fx_clear(&stage_fx);
                             }
                             stage_mix_set_mode(&stage_mix, (stage_perf_mode_t)slp->perf_mode, slp->split_note);
