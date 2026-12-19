@@ -113,7 +113,7 @@ def smooth_rms(sig, win):
     sq = np.convolve(sig * sig, ker, mode='same')
     return np.sqrt(np.maximum(sq, 1e-12))
 
-def make_looped_sample(pcm, sr, target_n, midi_note, is_brass=False):
+def make_looped_sample(pcm, sr, target_n, midi_note, is_brass=False, diag=None):
     """Build a 100% glitch-free, zero-tremolo harmonic loop (exact build_m1_bank.py method):
     - loop_start is a multiple of 32 (required by erk_codec.h)
     - loop_len is SAMPLE-EXACT integer number of fundamental periods (96..720 smp, >40 Hz -> ZERO 5-10 Hz tremolo!)
@@ -182,6 +182,7 @@ def make_looped_sample(pcm, sr, target_n, midi_note, is_brass=False):
         candidates = sorted(set(max(32 * 6, (c // 32) * 32) for c in
                                  np.linspace(32 * 10, ls_latest, 6).astype(int)))
         best_combo, ls, best_r, best_le, x_len = 1e18, ls_latest, -2.0, ls_latest + target_lp, 320
+        cand_log = []
         for ls_try in candidates:
             if ls_try + target_lp + 64 >= len(pcm) or ls_try < 32 * 6:
                 continue
@@ -190,8 +191,11 @@ def make_looped_sample(pcm, sr, target_n, midi_note, is_brass=False):
             lvl_after = float(np.sqrt(np.mean(pcm[le:le + w] ** 2)) + 1e-9)
             db_mismatch = abs(20.0 * np.log10(lvl_before / lvl_after))
             combo = db_mismatch - 2.0 * r      # minimize level mismatch, maximize correlation
+            cand_log.append(dict(ls=int(ls_try), le=int(le), r=float(r), db_mismatch=float(db_mismatch), combo=float(combo)))
             if combo < best_combo:
                 best_combo, ls, best_r, best_le, x_len = combo, ls_try, r, le, w
+        if diag is not None:
+            diag['candidates'] = cand_log
 
     loop_len = best_le - ls
     out = pcm[:best_le].copy()
@@ -226,6 +230,9 @@ def make_looped_sample(pcm, sr, target_n, midi_note, is_brass=False):
     scale = 0.92 / peak
     out_i16 = np.clip(np.round(out * scale * 32767.0), -32768, 32767).astype(np.int32)
     gain_q12 = min(4095, max(256, int(round((1.0 / scale) * 4096.0))))
+    if diag is not None:
+        diag.update(ls=int(ls), le=int(best_le), r=float(best_r), f0=float(f0), T=float(T),
+                    target_lp=int(target_lp), best_k=int(best_k))
     return out_i16, ls, loop_len, gain_q12
 
 def encode_adpcm(samples_i32, loop_start):
@@ -290,6 +297,21 @@ def encode_adpcm(samples_i32, loop_start):
         s1, s2 = best_s1, best_s2
     return bytes(out), h1_loop, h2_loop
 
+def pick_zone(zones_all, root_tgt, vel_tgt, pool=None):
+    pool = zones_all if pool is None else pool
+    best = None
+    best_score = 1e9
+    for z in pool:
+        vmid = 0.5 * (z['vel_lo'] + z['vel_hi'])
+        # Strong preference for matching velocity band, then closest pitch
+        v_pen = 0.0 if (z['vel_lo'] <= vel_tgt <= z['vel_hi']) else abs(vmid - vel_tgt) * 2.0
+        p_pen = abs(z['root'] - root_tgt) * 3.0
+        sc = v_pen + p_pen
+        if sc < best_score:
+            best_score = sc
+            best = z
+    return best
+
 def build_msb1_2layer(name, zones_all, target_roots, vel_lo_pick, vel_hi_pick, total_budget_bytes, is_brass=False, zones_l0=None):
     """Build 2-layer mixed-rate MSB1 binary with body-retention dynamic mixer.
     zones_l0: optional separate SF2 zone pool for Layer 0 (body); defaults to zones_all (same source
@@ -308,29 +330,14 @@ def build_msb1_2layer(name, zones_all, target_roots, vel_lo_pick, vel_hi_pick, t
     bytes_per_z0 = int((data_budget * 0.38) / nz)
     bytes_per_z1 = int((data_budget * 0.62) / nz)
 
-    def pick_zone(root_tgt, vel_tgt, pool=None):
-        pool = zones_all if pool is None else pool
-        best = None
-        best_score = 1e9
-        for z in pool:
-            vmid = 0.5 * (z['vel_lo'] + z['vel_hi'])
-            # Strong preference for matching velocity band, then closest pitch
-            v_pen = 0.0 if (z['vel_lo'] <= vel_tgt <= z['vel_hi']) else abs(vmid - vel_tgt) * 2.0
-            p_pen = abs(z['root'] - root_tgt) * 3.0
-            sc = v_pen + p_pen
-            if sc < best_score:
-                best_score = sc
-                best = z
-        return best
-
     smps = []
     zone_roots = []
     zone_sr0 = []
     data_buf = bytearray()
 
     for zi, r_tgt in enumerate(target_roots):
-        z0 = pick_zone(r_tgt, vel_lo_pick, zones_l0_src)
-        z1 = pick_zone(r_tgt, vel_hi_pick)
+        z0 = pick_zone(zones_all, r_tgt, vel_lo_pick, zones_l0_src)
+        z1 = pick_zone(zones_all, r_tgt, vel_hi_pick)
         root_note = z0['root']
         # Mixed sample rates: Layer 0 = 16 kHz warm body; Layer 1 = Hybrid HD (18k lows, 24k mids, 30k highs)
         sr0 = 16000
@@ -454,28 +461,91 @@ def write_c_header(path, sym, blob):
             f.write(f'    {chunk},\n')
         f.write(f'}};\n#endif\n')
 
+def write_wav_mono16(path, samples_i32, sr):
+    """Minimal 16-bit PCM mono WAV writer, for tools/loop_editor.html's audit mode (Tab A)."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    data = struct.pack(f'<{len(samples_i32)}h', *[int(max(-32768, min(32767, s))) for s in samples_i32])
+    with open(path, 'wb') as f:
+        f.write(b'RIFF' + struct.pack('<I', 36 + len(data)) + b'WAVE')
+        f.write(b'fmt ' + struct.pack('<IHHIIHH', 16, 1, 1, sr, sr * 2, 2, 16))
+        f.write(b'data' + struct.pack('<I', len(data)) + data)
+
+def export_preview(name, zones_all, target_roots, vel_lo_pick, vel_hi_pick, total_budget_bytes, out_dir, is_brass=False, zones_l0=None):
+    """For tools/loop_editor.html's Tab A (audit the already-built preset): one WAV + one JSON sidecar
+    a zone, matching exactly what build_msb1_2layer() bakes into the real firmware bank -- same
+    pick_zone(), resample_mono(), make_looped_sample() calls (same n0/n1 byte budget too), just
+    writing a WAV instead of ADPCM."""
+    import json
+    zones_l0_src = zones_l0 if zones_l0 is not None else zones_all
+    slug = name.lower().replace(' ', '_')
+    os.makedirs(out_dir, exist_ok=True)
+    nz = len(target_roots)
+    key_count = 88 if not is_brass else 72
+    hdr_bytes = 24 + key_count * 36 + 128 * 8 + (nz * 2) * 24
+    data_budget = total_budget_bytes - hdr_bytes
+    bytes_per_z0 = int((data_budget * 0.38) / nz)
+    bytes_per_z1 = int((data_budget * 0.62) / nz)
+    n0 = (bytes_per_z0 // 17) * 32
+    n1 = (bytes_per_z1 // 17) * 32
+    for r_tgt in target_roots:
+        z0 = pick_zone(zones_all, r_tgt, vel_lo_pick, zones_l0_src)
+        z1 = pick_zone(zones_all, r_tgt, vel_hi_pick)
+        root_note = z0['root']
+        sr0 = 16000
+        sr1 = 18000 if root_note < 48 else (24000 if root_note < 72 else 30000)
+        if is_brass:
+            sr0 = 16000
+            sr1 = 22050 if root_note < 72 else 26000
+        p0 = resample_mono(z0['pcm'], z0['sr'], sr0)
+        p1 = resample_mono(z1['pcm'], z1['sr'], sr1)
+        if z1['root'] != root_note:
+            sr1_adj = int(round(sr1 * (2.0 ** ((z1['root'] - root_note) / 12.0))))
+            p1 = resample_mono(z1['pcm'], z1['sr'], sr1_adj)
+        for li, (p, sr, n) in enumerate(((p0, sr0, n0), (p1, sr1, n1))):
+            diag = {}
+            i, ls, lplen, g = make_looped_sample(p, sr, n, root_note, is_brass, diag=diag)
+            base = f'{slug}_r{root_note}_l{li}'
+            write_wav_mono16(os.path.join(out_dir, base + '.wav'), i.tolist(), sr)
+            diag['sr'] = sr
+            diag['midi_note'] = root_note
+            diag['name'] = f'{name} L{li} (root {root_note})'
+            diag['loop_len'] = int(lplen)
+            with open(os.path.join(out_dir, base + '.json'), 'w', encoding='utf-8') as f:
+                json.dump(diag, f, indent=1)
+    print(f'  [{name}] preview WAVs+JSON written to {out_dir}')
+
 def main():
+    import sys
     dl = '/mnt/c/Users/Cláudio/Downloads' if os.name != 'nt' else r'C:\Users\Cláudio\Downloads'
     out_dir = '/mnt/f/Smk37 Firmmaster/app/dsp/local_banks' if os.name != 'nt' else r'f:\Smk37 Firmmaster\app\dsp\local_banks'
+    preview = '--preview' in sys.argv
+    preview_dir = os.path.join(out_dir, 'preview')
     print('Converting 2 local SoundFonts (Option A: 2-layer mixed-rate + body-retention)...')
     # Piano 1 (Nord Piano 5 + LX5 Concert Piano Layer 0) was dropped to free ~174 KB Flash;
     # app/app.c's MS_LOCAL_NPRESETS is now 3: Nord Grand 1, Brass Ens, SD / USB RAM.
 
     with zipfile.ZipFile(os.path.join(dl, 'Nord_Stage_2_Grand_piano_1.zip')) as z:
         z_ng1 = parse_sf2_zones(z.read('Grand 1 Piano Nord Stage 2.sf2'))
-    b_ng1 = build_msb1_2layer('NORD GRAND 1', z_ng1, [33, 45, 54, 62, 70, 79, 91], 50, 110, 170 * 1024, is_brass=False)
+    ng1_roots = [33, 45, 54, 62, 70, 79, 91]
+    b_ng1 = build_msb1_2layer('NORD GRAND 1', z_ng1, ng1_roots, 50, 110, 170 * 1024, is_brass=False)
     write_c_header(os.path.join(out_dir, 'nord_grand1_bank.h'), 'LOCAL_NORD_G1', b_ng1)
+    if preview:
+        export_preview('NORD GRAND 1', z_ng1, ng1_roots, 50, 110, 170 * 1024, preview_dir, is_brass=False)
 
     # 8 zones (half of the 16 real ones available): fewer zones leaves headroom, and the fix for the
     # ensemble's chorus/beat tremolo is make_looped_sample()'s flat-splice-point search (is_brass=True
     # below), not more zones or a longer loop window (a longer window measured worse -- see there).
     z_brs = parse_sf2_zones(open(os.path.join(dl, 'Stereo_Brass_Ens.sf2'), 'rb').read())
-    b_brs = build_msb1_2layer('BRASS ENS', z_brs,
-        [36, 42, 48, 54, 60, 66, 72, 78], 80, 127, 64 * 1024, is_brass=True)
+    brs_roots = [36, 42, 48, 54, 60, 66, 72, 78]
+    b_brs = build_msb1_2layer('BRASS ENS', z_brs, brs_roots, 80, 127, 64 * 1024, is_brass=True)
     write_c_header(os.path.join(out_dir, 'brass_ens_bank.h'), 'LOCAL_BRASS_ENS', b_brs)
+    if preview:
+        export_preview('BRASS ENS', z_brs, brs_roots, 80, 127, 64 * 1024, preview_dir, is_brass=True)
 
     tot = len(b_ng1) + len(b_brs)
     print(f'TOTAL 2 local Flash banks: {tot} B ({tot/1024:.1f} KB)')
+    if preview:
+        print(f'Preview WAVs+JSON for tools/loop_editor.html (Tab A) in {preview_dir}')
 
 if __name__ == '__main__':
     main()

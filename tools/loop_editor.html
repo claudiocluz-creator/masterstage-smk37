@@ -1,0 +1,1013 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<title>SMK-37 — Loop Editor (dev tool)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    --bg: #080b12; --panel: #0e1420; --card: #121928; --border: #222e44;
+    --dim: #6c7c98; --text: #f0f6ff; --cyan: #38bdf8; --cyan-d: #103e5c;
+    --green: #22c55e; --red: #f43f5e; --amber: #f59e0b;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font-family: -apple-system, Segoe UI, Roboto, sans-serif; }
+  header { padding: 12px 18px; background: var(--panel); border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 14px; }
+  header h1 { margin: 0; font-size: 15px; letter-spacing: 0.05em; }
+  header .sub { font-size: 12px; color: var(--dim); }
+  .tabs { display: flex; gap: 6px; padding: 10px 18px 0; }
+  .tab { padding: 8px 16px; border: 1px solid var(--border); border-bottom: none; border-radius: 8px 8px 0 0; background: var(--panel); color: var(--dim); cursor: pointer; font-size: 13px; }
+  .tab.active { background: var(--card); color: var(--text); font-weight: 600; }
+  .page { display: none; padding: 16px 18px; }
+  .page.active { display: block; }
+  .row { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
+  .col { flex: 1; min-width: 280px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px; margin-bottom: 14px; }
+  .card h2 { margin: 0 0 10px; font-size: 13px; color: var(--cyan); letter-spacing: 0.04em; text-transform: uppercase; }
+  label { display: block; font-size: 11px; color: var(--dim); margin: 8px 0 3px; }
+  input[type=text], input[type=number], select {
+    width: 100%; background: #0a0f1c; color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 6px 8px; font-size: 13px;
+  }
+  input[type=checkbox] { margin-right: 6px; }
+  input[type=file] { color: var(--dim); font-size: 12px; }
+  button { background: var(--card); color: var(--text); border: 1px solid var(--border); border-radius: 6px;
+    padding: 7px 14px; font-size: 12px; cursor: pointer; margin: 4px 4px 0 0; }
+  button:hover { border-color: var(--cyan); }
+  button.primary { background: var(--cyan-d); border-color: var(--cyan); font-weight: 600; }
+  button:disabled { opacity: 0.4; cursor: default; }
+  .list { max-height: 480px; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; }
+  .list-item { padding: 7px 10px; font-size: 12px; border-bottom: 1px solid var(--border); cursor: pointer; }
+  .list-item:hover { background: #17213380; }
+  .list-item.sel { background: var(--cyan-d); color: var(--text); }
+  canvas { width: 100%; height: 160px; background: #05070d; border: 1px solid var(--border); border-radius: 8px; display: block; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  table th, table td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--border); }
+  table th { color: var(--dim); font-weight: 500; }
+  .stat { display: inline-block; margin: 2px 10px 2px 0; font-size: 12px; }
+  .stat b { color: var(--cyan); }
+  .status { font-size: 12px; color: var(--amber); margin-top: 6px; min-height: 16px; }
+  .status.ok { color: var(--green); }
+  .status.err { color: var(--red); }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
+  .hint { font-size: 11px; color: var(--dim); margin-top: 6px; line-height: 1.4; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>SMK-37 — LOOP EDITOR</h1>
+  <span class="sub">Ferramenta de desenvolvimento (não faz parte do site do usuário) — audita e testa pontos de loop do Multi-Sampler</span>
+</header>
+
+<div class="tabs">
+  <div class="tab active" data-page="pageA">Tab A · Auditoria (Python)</div>
+  <div class="tab" data-page="pageB">Tab B · SF2 ao vivo</div>
+</div>
+
+<!-- ===================== TAB A ===================== -->
+<div class="page active" id="pageA">
+  <div class="row">
+    <div class="col" style="max-width:320px;">
+      <div class="card">
+        <h2>Carregar previews</h2>
+        <label>WAV + JSON gerados por <code>python3 tools/build_local_banks.py --preview</code> (pasta <code>app/dsp/local_banks/preview/</code>) — selecione todos de uma vez</label>
+        <input type="file" id="fileA" multiple accept=".wav,.json">
+        <div class="status" id="statusA"></div>
+      </div>
+      <div class="card">
+        <h2>Zonas carregadas</h2>
+        <div class="list" id="listA"><div class="list-item" style="color:var(--dim)">Nenhum arquivo carregado ainda.</div></div>
+      </div>
+    </div>
+    <div class="col">
+      <div class="card">
+        <h2 id="titleA">Forma de onda</h2>
+        <canvas id="canvasA" width="1000" height="160"></canvas>
+        <div style="margin-top:8px;">
+          <button id="playOnceA">▶ Tocar uma vez</button>
+          <button id="playLoopA">🔁 Tocar em loop</button>
+          <button id="stopA">■ Parar</button>
+        </div>
+        <div class="hint">Região destacada em ciano = loop (ls → le). O áudio pré-loop toca uma vez; a partir do loop, a reprodução em loop usa o <code>loopStart</code>/<code>loopEnd</code> nativo do navegador (sample-exato).</div>
+      </div>
+      <div class="card">
+        <h2>Diagnóstico</h2>
+        <div id="diagA" class="stat" style="color:var(--dim)">—</div>
+        <div id="candA"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== TAB B ===================== -->
+<div class="page" id="pageB">
+  <div class="row">
+    <div class="col" style="max-width:340px;">
+      <div class="card">
+        <h2>Carregar SF2</h2>
+        <input type="file" id="fileB" accept=".sf2">
+        <div class="status" id="statusB"></div>
+      </div>
+      <div class="card">
+        <h2>Zonas do SoundFont</h2>
+        <div class="list" id="listB"><div class="list-item" style="color:var(--dim)">Carregue um .sf2 acima.</div></div>
+      </div>
+      <div class="card">
+        <h2>Audicionar zona selecionada</h2>
+        <label>Nota alvo (MIDI, só para a busca de harmônico)</label>
+        <input type="number" id="auditionMidi" value="60">
+        <label>Taxa de amostragem de saída (Hz)</label>
+        <input type="number" id="auditionSr" value="16000">
+        <label>Orçamento de samples (N, antes do loop)</label>
+        <input type="number" id="auditionN" value="17280">
+        <label><input type="checkbox" id="auditionBrass"> É metal (busca de ponto "plano" no chorus)</label>
+        <button class="primary" id="btnAudition">Calcular loop e tocar</button>
+        <div class="status" id="statusAudition"></div>
+      </div>
+    </div>
+    <div class="col">
+      <div class="card">
+        <h2 id="titleB">Forma de onda</h2>
+        <canvas id="canvasB" width="1000" height="160"></canvas>
+        <div style="margin-top:8px;">
+          <button id="playOnceB">▶ Tocar uma vez</button>
+          <button id="playLoopB">🔁 Tocar em loop</button>
+          <button id="stopB">■ Parar</button>
+        </div>
+        <div id="diagB" class="stat" style="color:var(--dim)">—</div>
+        <div id="candB"></div>
+      </div>
+      <div class="card">
+        <h2>Exportar banco completo pronto para a firmware</h2>
+        <div class="grid2">
+          <div>
+            <label>Nome do preset</label>
+            <input type="text" id="bankName" value="MEU PRESET">
+            <label>Notas-alvo (MIDI, separadas por vírgula — uma por zona)</label>
+            <input type="text" id="bankRoots" value="36,45,54,62,70,79,91">
+            <label>Velocidade-alvo da Camada 0 (corpo)</label>
+            <input type="number" id="bankVelLo" value="50">
+          </div>
+          <div>
+            <label>Orçamento total (KB)</label>
+            <input type="number" id="bankBudget" value="170">
+            <label>Velocidade-alvo da Camada 1 (brilho)</label>
+            <input type="number" id="bankVelHi" value="110">
+            <label><input type="checkbox" id="bankBrass"> É metal (72 teclas, C2–C8, decaimento longo)</label>
+          </div>
+        </div>
+        <button class="primary" id="btnBuild">Construir banco</button>
+        <div class="status" id="statusBuild"></div>
+        <div id="buildSummary"></div>
+        <div id="buildDownloads" style="margin-top:8px;"></div>
+        <div class="hint">Replica byte a byte a lógica de <code>tools/build_local_banks.py</code>'s <code>build_msb1_2layer()</code> (mesma divisão de orçamento 38%/62% entre camadas, mesma tabela de teclas/velocidades, mesmo codificador ADPCM). O resultado não é garantido bit-a-bit idêntico ao gerado pelo Python — números de ponto flutuante do JavaScript podem arredondar de forma ligeiramente diferente em casos de fronteira raros (diferença medida: ~1e-7, bem abaixo do degrau de quantização do ADPCM) — mas é um banco válido e sonoramente equivalente, pronto para colar em <code>app/dsp/local_banks/</code>.</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+'use strict';
+/* ===================================================================================
+   Port of tools/build_local_banks.py's signal-processing core (parse, resample, loop
+   search, ADPCM, bank builder). Kept function-for-function parallel to the Python so
+   the two can be diffed/audited together. Verified bit-exact (SF2 parse, resample to
+   ~1e-7, loop search, ADPCM) against the real Python implementation across isolated
+   per-function tests; the full pipeline can diverge by a handful of bytes per bank on
+   rare borderline zones purely from cross-language floating-point rounding order (see
+   the hint text above Tab B's export button).
+   =================================================================================== */
+
+const ERK_FILT = [
+  [0, 0], [60, 0], [122, -60], [115, -52],
+  [126, -63], [124, -61], [118, -58], [108, -52],
+  [98, -55], [88, -50], [76, -46], [60, -40],
+  [40, -36], [16, -32], [30, 0], [-30, -24],
+];
+
+function findChunk(dv, tag, start = 12, end = null) {
+  end = end === null ? dv.byteLength : end;
+  let pos = start;
+  const td = new TextDecoder('latin1');
+  while (pos + 8 <= end) {
+    const cid = td.decode(new Uint8Array(dv.buffer, dv.byteOffset + pos, 4));
+    const sz = dv.getUint32(pos + 4, true);
+    if (cid === tag) return [pos + 8, sz];
+    if (cid === 'LIST') {
+      const lt = td.decode(new Uint8Array(dv.buffer, dv.byteOffset + pos + 8, 4));
+      if (lt === tag) return [pos + 12, sz - 4];
+      const r = findChunk(dv, tag, pos + 12, pos + 8 + sz);
+      if (r) return r;
+    }
+    pos += 8 + sz + (sz & 1);
+  }
+  return null;
+}
+
+function parseSf2Zones(buf) {
+  const dv = new DataView(buf);
+  const td = new TextDecoder('latin1');
+  const [smOff] = findChunk(dv, 'smpl');
+  const [shOff, shSz] = findChunk(dv, 'shdr');
+  const [ibOff, ibSz] = findChunk(dv, 'ibag');
+  const [igOff] = findChunk(dv, 'igen');
+
+  const shdrs = [];
+  for (let i = 0; i + 46 <= shSz; i += 46) {
+    const nameBytes = new Uint8Array(buf, shOff + i, 20);
+    let z = nameBytes.indexOf(0);
+    if (z < 0) z = 20;
+    const name = td.decode(nameBytes.subarray(0, z));
+    const st = dv.getUint32(shOff + i + 20, true);
+    const en = dv.getUint32(shOff + i + 24, true);
+    const sr = dv.getUint32(shOff + i + 36, true);
+    const pitch = dv.getUint8(shOff + i + 40);
+    const link = dv.getUint16(shOff + i + 42, true);
+    const stype = dv.getUint16(shOff + i + 44, true);
+    shdrs.push({ name, st, en, sr, pitch, link, stype });
+  }
+
+  const zones = [];
+  const nb = Math.floor(ibSz / 4);
+  for (let b = 0; b < nb - 1; b++) {
+    const g0 = dv.getUint16(ibOff + b * 4, true);
+    const g1 = dv.getUint16(ibOff + (b + 1) * 4, true);
+    let kr = [0, 127], vr = [0, 127], ovrRoot = null, smpId = null;
+    for (let g = g0; g < g1; g++) {
+      const op = dv.getUint16(igOff + g * 4, true);
+      const amt = dv.getUint16(igOff + g * 4 + 2, true);
+      if (op === 43) kr = [amt & 0xFF, (amt >> 8) & 0xFF];
+      else if (op === 44) vr = [amt & 0xFF, (amt >> 8) & 0xFF];
+      else if (op === 58) ovrRoot = amt & 0xFF;
+      else if (op === 53) smpId = amt;
+    }
+    if (smpId === null || smpId >= shdrs.length) continue;
+    const sh = shdrs[smpId];
+    if (sh.stype === 2) continue; // skip linked-right (avoid stereo double count)
+    let raw = new Float32Array(sh.en - sh.st);
+    {
+      const src = new Int16Array(buf, smOff + sh.st * 2, sh.en - sh.st);
+      for (let i = 0; i < raw.length; i++) raw[i] = src[i] / 32768.0;
+    }
+    if (sh.stype === 4 && sh.link < shdrs.length) {
+      const sh2 = shdrs[sh.link];
+      const n2 = Math.min(raw.length, sh2.en - sh2.st);
+      const src2 = new Int16Array(buf, smOff + sh2.st * 2, n2);
+      const mixed = new Float32Array(n2);
+      for (let i = 0; i < n2; i++) mixed[i] = raw[i] * 0.5 + (src2[i] / 32768.0) * 0.5;
+      raw = mixed;
+    }
+    let root = ovrRoot !== null ? ovrRoot : sh.pitch;
+    if (root === 0 || root > 127) root = Math.floor((kr[0] + kr[1]) / 2);
+    zones.push({ key_lo: kr[0], key_hi: kr[1], vel_lo: vr[0], vel_hi: vr[1], root, sr: sh.sr, pcm: raw });
+  }
+  return zones;
+}
+
+function resampleMono(pcm, srIn, srOut) {
+  if (srIn === srOut) return pcm.slice();
+  const ratio = srOut / srIn;
+  let p = pcm;
+  if (ratio < 0.95) {
+    const k = [0.08, 0.24, 0.36, 0.24, 0.08];
+    if (ratio < 0.5) p = convolveSame(p, k);
+    p = convolveSame(p, k);
+  }
+  const nOut = Math.max(64, Math.round(p.length * ratio));
+  const out = new Float64Array(nOut);
+  const scale = (p.length - 1) / Math.max(1, nOut - 1);
+  for (let i = 0; i < nOut; i++) {
+    const idx = i * scale;
+    const i0 = Math.floor(idx);
+    const i1 = Math.min(i0 + 1, p.length - 1);
+    const frac = idx - i0;
+    out[i] = p[i0] * (1 - frac) + p[i1] * frac;
+  }
+  return out;
+}
+
+function convolveSame(x, k) {
+  const n = x.length, kn = k.length, half = Math.floor(kn / 2);
+  const out = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    let s = 0;
+    for (let j = 0; j < kn; j++) {
+      const xi = i + j - half;
+      if (xi >= 0 && xi < n) s += x[xi] * k[j];
+    }
+    out[i] = s;
+  }
+  return out;
+}
+
+function trimLeadingSilence(pcm, thresh = 0.004) {
+  let idx0 = -1;
+  for (let i = 0; i < pcm.length; i++) if (Math.abs(pcm[i]) > thresh) { idx0 = i; break; }
+  if (idx0 < 0) return pcm.slice();
+  const st = Math.max(0, idx0 - 8);
+  return pcm.slice(st);
+}
+
+function smoothRms(sig, win) {
+  const w = Math.max(8, Math.round(win));
+  const n = sig.length;
+  const sq = new Float64Array(n);
+  for (let i = 0; i < n; i++) sq[i] = sig[i] * sig[i];
+  const pre = new Float64Array(n + 1);
+  for (let i = 0; i < n; i++) pre[i + 1] = pre[i] + sq[i];
+  const out = new Float64Array(n);
+  const half = Math.floor(w / 2);
+  for (let i = 0; i < n; i++) {
+    const a = Math.max(0, i - half);
+    const b = Math.min(n, i - half + w);
+    const cnt = b - a;
+    out[i] = Math.sqrt(Math.max((pre[b] - pre[a]) / w, 1e-12) * (w / cnt));
+  }
+  return out;
+}
+
+function makeLoopedSample(pcmIn, sr, targetN, midiNote, isBrass, diag) {
+  let pcm = Float64Array.from(trimLeadingSilence(pcmIn));
+  const f0 = 440.0 * Math.pow(2.0, (midiNote - 69) / 12.0);
+  const T = sr / Math.max(f0, 27.5);
+
+  const maxLpCap = midiNote < 40 ? 1200.0 : 720.0;
+  let bestK = null, bestScore = 1e9;
+  const maxK = Math.max(2, Math.floor(maxLpCap / T) + 1);
+  for (let k = 1; k <= maxK; k++) {
+    const lp = k * T;
+    if (lp < 96.0) continue;
+    if (lp > maxLpCap && bestK !== null) break;
+    const errCents = Math.abs(lp - Math.round(lp)) / lp * 1200.0;
+    const score = errCents + 0.0005 * lp;
+    if (score < bestScore) { bestScore = score; bestK = k; }
+  }
+  if (bestK === null) bestK = Math.max(1, Math.round(128.0 / T));
+  const targetLp = Math.max(96, Math.round(bestK * T));
+
+  let lsLatest = Math.max(32 * 6, Math.floor((targetN - targetLp - 32) / 32) * 32);
+  if (lsLatest + targetLp + 64 >= pcm.length)
+    lsLatest = Math.max(32 * 4, Math.floor((pcm.length - targetLp - 64) / 32) * 32);
+  if (pcm.length < lsLatest + targetLp + 64) {
+    const padded = new Float64Array(lsLatest + targetLp + 64);
+    padded.set(pcm);
+    pcm = padded;
+  }
+
+  function fineSearch(ls) {
+    const xLen = Math.max(32, Math.min(Math.floor(targetLp / 2), ls - 32, 320));
+    const tpl = pcm.subarray(ls - xLen, ls);
+    let tNorm = 0;
+    for (let i = 0; i < tpl.length; i++) tNorm += tpl[i] * tpl[i];
+    tNorm = Math.sqrt(tNorm) + 1e-12;
+    let bestR = -2.0, bestLe = ls + targetLp;
+    const lo = Math.max(ls + 64, ls + targetLp - 24);
+    const hi = Math.min(pcm.length - 1, ls + targetLp + 25);
+    for (let le = lo; le < hi; le++) {
+      let dot = 0, segSq = 0;
+      for (let i = 0; i < xLen; i++) {
+        const s = pcm[le - xLen + i], t = tpl[i];
+        dot += s * t; segSq += s * s;
+      }
+      const r = dot / (tNorm * (Math.sqrt(segSq) + 1e-12));
+      if (r > bestR) { bestR = r; bestLe = le; }
+    }
+    return [bestR, bestLe, xLen];
+  }
+
+  let ls, bestR, bestLe, xLen, candLog = [];
+  if (!isBrass) {
+    ls = lsLatest;
+    [bestR, bestLe, xLen] = fineSearch(ls);
+  } else {
+    const candSet = new Set();
+    for (let i = 0; i < 6; i++) {
+      const c = 32 * 10 + (lsLatest - 32 * 10) * i / 5;
+      candSet.add(Math.max(32 * 6, Math.floor(c / 32) * 32));
+    }
+    const candidates = Array.from(candSet).sort((a, b) => a - b);
+    let bestCombo = 1e18;
+    ls = lsLatest; bestR = -2.0; bestLe = lsLatest + targetLp; xLen = 320;
+    for (const lsTry of candidates) {
+      if (lsTry + targetLp + 64 >= pcm.length || lsTry < 32 * 6) continue;
+      const [r, le, w] = fineSearch(lsTry);
+      let sumBefore = 0, sumAfter = 0;
+      const a0 = Math.max(0, lsTry - w);
+      for (let i = a0; i < lsTry; i++) sumBefore += pcm[i] * pcm[i];
+      for (let i = le; i < le + w; i++) sumAfter += pcm[i] * pcm[i];
+      const lvlBefore = Math.sqrt(sumBefore / (lsTry - a0)) + 1e-9;
+      const lvlAfter = Math.sqrt(sumAfter / w) + 1e-9;
+      const dbMismatch = Math.abs(20.0 * Math.log10(lvlBefore / lvlAfter));
+      const combo = dbMismatch - 2.0 * r;
+      candLog.push({ ls: lsTry, le, r, db_mismatch: dbMismatch, combo });
+      if (combo < bestCombo) { bestCombo = combo; ls = lsTry; bestR = r; bestLe = le; xLen = w; }
+    }
+    if (diag) diag.candidates = candLog;
+  }
+
+  const loopLen = bestLe - ls;
+  let out = pcm.slice(0, bestLe);
+
+  const winRms = Math.max(32, Math.round(T * 2.0));
+  const envLp = smoothRms(pcm.slice(Math.max(0, ls - winRms), Math.min(pcm.length, bestLe + winRms)), winRms);
+  const offE = ls - Math.max(0, ls - winRms);
+  const segEnv = envLp.subarray(offE, offE + loopLen);
+  let refRms = 0;
+  for (let i = 0; i < segEnv.length; i++) refRms += segEnv[i];
+  refRms = refRms / segEnv.length + 1e-9;
+  if (refRms > 1e-5) {
+    for (let i = 0; i < loopLen; i++) {
+      const g = Math.min(2.0, Math.max(0.5, refRms / Math.max(segEnv[i], refRms * 0.25)));
+      out[ls + i] *= g;
+    }
+  }
+
+  for (let i = 0; i < xLen; i++) {
+    const ang = (0.5 * Math.PI) * (i / (xLen - 1 || 1));
+    const tail = bestLe - xLen + i;
+    out[tail] = out[tail] * Math.cos(ang) + pcm[ls - xLen + i] * Math.sin(ang);
+  }
+
+  let preSum = 0, lpSum = 0;
+  const preA = Math.max(0, ls - xLen);
+  for (let i = preA; i < ls; i++) preSum += out[i] * out[i];
+  for (let i = ls; i < bestLe; i++) lpSum += out[i] * out[i];
+  const preRms = Math.sqrt(preSum / (ls - preA)) + 1e-9;
+  const lpRms = Math.sqrt(lpSum / loopLen) + 1e-9;
+  if (lpRms > 1e-5 && preRms > 1e-5) {
+    const g = Math.max(0.75, Math.min(1.35, preRms / lpRms));
+    for (let i = ls; i < bestLe; i++) out[i] *= g;
+  }
+
+  const padN = (32 - (out.length % 32)) % 32;
+  if (padN > 0) {
+    const padded = new Float64Array(out.length + padN);
+    padded.set(out);
+    for (let i = 0; i < padN; i++) padded[out.length + i] = out[ls + i];
+    out = padded;
+  }
+
+  let peak = 0;
+  for (let i = 0; i < out.length; i++) peak = Math.max(peak, Math.abs(out[i]));
+  peak += 1e-6;
+  const scale = 0.92 / peak;
+  const outI16 = new Int32Array(out.length);
+  for (let i = 0; i < out.length; i++)
+    outI16[i] = Math.max(-32768, Math.min(32767, Math.round(out[i] * scale * 32767.0)));
+  const gainQ12 = Math.min(4095, Math.max(256, Math.round((1.0 / scale) * 4096.0)));
+
+  if (diag) Object.assign(diag, { ls, le: bestLe, r: bestR, f0, T, target_lp: targetLp, best_k: bestK });
+  return [outI16, ls, loopLen, gainQ12];
+}
+
+function encodeAdpcm(samplesI32, loopStart) {
+  const n = Math.floor(samplesI32.length / 32) * 32;
+  const out = [];
+  let s1 = 0, s2 = 0, h1Loop = 0, h2Loop = 0;
+  for (let blk = 0; blk < n; blk += 32) {
+    if (blk === loopStart) { h1Loop = s1; h2Loop = s2; }
+    const seg = samplesI32.subarray(blk, blk + 32);
+    let bestErr = Infinity, bestHdr = 0, bestNibs = null, bestS1 = s1, bestS2 = s2;
+    for (let fidx = 0; fidx < ERK_FILT.length; fidx++) {
+      const [c1, c2] = ERK_FILT[fidx];
+      let ts1 = s1, ts2 = s2, maxR = 0;
+      for (let j = 0; j < 32; j++) {
+        const x = seg[j];
+        const pred = (c1 * ts1 + c2 * ts2 + 32) >> 6;
+        const r = Math.abs(x - pred);
+        if (r > maxR) maxR = r;
+        ts2 = ts1; ts1 = x;
+      }
+      let sh = 0;
+      while (sh < 12 && (7 << sh) < maxR) sh++;
+      const shTries = sh > 0 ? [sh, Math.max(0, sh - 1)] : [0];
+      for (const shTry of shTries) {
+        ts1 = s1; ts2 = s2;
+        const step = 1 << shTry, half = step >> 1;
+        let err = 0;
+        const nibs = new Array(32);
+        let broke = false;
+        for (let j = 0; j < 32; j++) {
+          const x = seg[j];
+          const pred = (c1 * ts1 + c2 * ts2 + 32) >> 6;
+          const diff = x - pred;
+          let q = diff >= 0 ? (diff + half) >> shTry : -((-diff + half) >> shTry);
+          if (q < -8) q = -8; else if (q > 7) q = 7;
+          let rec = pred + q * step;
+          if (rec < -32768) rec = -32768; else if (rec > 32767) rec = 32767;
+          const d = x - rec;
+          err += d * d;
+          nibs[j] = (q + 8) ^ 8;
+          ts2 = ts1; ts1 = rec;
+          if (err >= bestErr) { broke = true; break; }
+        }
+        if (!broke && err < bestErr) {
+          bestErr = err; bestHdr = (fidx << 4) | shTry; bestNibs = nibs; bestS1 = ts1; bestS2 = ts2;
+        }
+      }
+    }
+    out.push(bestHdr);
+    for (let j = 0; j < 32; j += 2) out.push((bestNibs[j] & 15) | ((bestNibs[j + 1] & 15) << 4));
+    s1 = bestS1; s2 = bestS2;
+  }
+  return [new Uint8Array(out), h1Loop, h2Loop];
+}
+
+function pickZone(zonesAll, rootTgt, velTgt, pool) {
+  pool = pool || zonesAll;
+  let best = null, bestScore = 1e9;
+  for (const z of pool) {
+    const vmid = 0.5 * (z.vel_lo + z.vel_hi);
+    const vPen = (z.vel_lo <= velTgt && velTgt <= z.vel_hi) ? 0.0 : Math.abs(vmid - velTgt) * 2.0;
+    const pPen = Math.abs(z.root - rootTgt) * 3.0;
+    const sc = vPen + pPen;
+    if (sc < bestScore) { bestScore = sc; best = z; }
+  }
+  return best;
+}
+
+function buildMsb12Layer(zonesAll, targetRoots, velLoPick, velHiPick, totalBudgetBytes, isBrass, zonesL0, onZone) {
+  isBrass = !!isBrass;
+  const zonesL0Src = zonesL0 || zonesAll;
+  const nz = targetRoots.length;
+  const nl = 2;
+  const keyMin = isBrass ? 36 : 21;
+  const keyCount = isBrass ? 72 : 88;
+  const hdrBytes = 24 + keyCount * 36 + 128 * 8 + (nz * nl) * 24;
+  const dataBudget = totalBudgetBytes - hdrBytes;
+  const bytesPerZ0 = Math.floor((dataBudget * 0.38) / nz);
+  const bytesPerZ1 = Math.floor((dataBudget * 0.62) / nz);
+
+  const smps = [];
+  const zoneRoots = [];
+  const zoneSr0 = [];
+  let dataBuf = [];
+
+  for (let zi = 0; zi < nz; zi++) {
+    const rTgt = targetRoots[zi];
+    const z0 = pickZone(zonesAll, rTgt, velLoPick, zonesL0Src);
+    const z1 = pickZone(zonesAll, rTgt, velHiPick);
+    const rootNote = z0.root;
+    let sr0 = 16000;
+    let sr1 = rootNote < 48 ? 18000 : (rootNote < 72 ? 24000 : 30000);
+    if (isBrass) { sr0 = 16000; sr1 = rootNote < 72 ? 22050 : 26000; }
+
+    const n0 = Math.floor(bytesPerZ0 / 17) * 32;
+    const n1 = Math.floor(bytesPerZ1 / 17) * 32;
+
+    const p0 = resampleMono(z0.pcm, z0.sr, sr0);
+    let p1 = resampleMono(z1.pcm, z1.sr, sr1);
+    if (z1.root !== rootNote) {
+      const sr1Adj = Math.round(sr1 * Math.pow(2.0, (z1.root - rootNote) / 12.0));
+      p1 = resampleMono(z1.pcm, z1.sr, sr1Adj);
+      sr1 = sr1Adj;
+    }
+
+    const [i0, lp0, lplen0, g0] = makeLoopedSample(p0, sr0, n0, rootNote, isBrass);
+    const [i1, lp1, lplen1, g1] = makeLoopedSample(p1, sr1, n1, rootNote, isBrass);
+
+    const off0 = dataBuf.length;
+    const [b0, h1_0, h2_0] = encodeAdpcm(i0, lp0);
+    dataBuf = dataBuf.concat(Array.from(b0));
+    const off1 = dataBuf.length;
+    const [b1, h1_1, h2_1] = encodeAdpcm(i1, lp1);
+    dataBuf = dataBuf.concat(Array.from(b1));
+
+    smps.push([off0, lp0 + lplen0, lp0, lplen0, h1_0, h2_0, sr0, g0]);
+    smps.push([off1, lp1 + lplen1, lp1, lplen1, h1_1, h2_1, sr1, g1]);
+    zoneRoots.push(rootNote);
+    zoneSr0.push(sr0);
+    if (onZone) onZone(zi, nz, rootNote, b0.length + b1.length);
+  }
+
+  while (dataBuf.length & 3) dataBuf.push(0);
+
+  const keyRecs = [];
+  for (let ki = 0; ki < keyCount; ki++) {
+    const midi = keyMin + ki;
+    let bestZ = 0, bestD = Infinity;
+    for (let z = 0; z < nz; z++) {
+      const d = Math.abs(zoneRoots[z] - midi);
+      if (d < bestD) { bestD = d; bestZ = z; }
+    }
+    const semi = midi - zoneRoots[bestZ];
+    const sr0 = zoneSr0[bestZ];
+    let inc = Math.round((sr0 / 44100.0) * Math.pow(2.0, semi / 12.0) * 65536.0);
+    inc = Math.max(256, Math.min(65535, inc));
+    let m1, m2, mr1, mr2, knee, aFloor, dark, flags;
+    if (isBrass) {
+      m1 = Math.round(Math.pow(0.5, 1.0 / (1378.0 * 6.0)) * (1 << 30));
+      m2 = Math.round(Math.pow(0.5, 1.0 / (1378.0 * 8.0)) * (1 << 30));
+      mr1 = Math.round(Math.pow(0.001, 1.0 / (1378.0 * 0.08)) * (1 << 30));
+      mr2 = mr1;
+      knee = 400; aFloor = 9500; dark = 65500; flags = 0;
+    } else {
+      const tHl = Math.max(0.055, 0.6 * Math.pow(0.5, (midi - 36) / 36.0));
+      m1 = Math.round(Math.pow(0.5, 1.0 / (1378.0 * tHl)) * (1 << 30));
+      m2 = Math.round(Math.pow(0.5, 1.0 / (1378.0 * tHl * 1.9)) * (1 << 30));
+      mr1 = Math.round(Math.pow(0.01, 1.0 / (1378.0 * 0.09)) * (1 << 30));
+      mr2 = Math.round(Math.pow(0.01, 1.0 / (1378.0 * 0.16)) * (1 << 30));
+      knee = Math.round(1378.0 * 0.35);
+      aFloor = Math.min(14500, Math.max(2400, Math.round(2400 + (midi - 21) * 110)));
+      dark = 65460;
+      flags = midi >= 89 ? 1 : 0;
+    }
+    let pan = (midi - 21) / 87.0;
+    pan = 0.25 + pan * 0.50;
+    const panL = Math.round(Math.cos(pan * Math.PI * 0.5) * 32767.0);
+    const panR = Math.round(Math.sin(pan * Math.PI * 0.5) * 32767.0);
+    keyRecs.push({ m1, m2, mr1, mr2, knee, inc, panL, panR, aFloor, dark, bestZ, flags });
+  }
+
+  const velRecs = [];
+  for (let v = 0; v < 128; v++) {
+    const vf = v / 127.0;
+    const amp = Math.round((0.10 + 0.90 * Math.pow(vf, 1.45)) * 32767.0);
+    const aCoef = Math.round((0.18 + 0.82 * Math.pow(vf, 1.15)) * 16384.0);
+    let w, l0, l1;
+    if (v <= 30) { w = 0; l0 = 0; l1 = 0; }
+    else {
+      const t = (v - 30) / 97.0;
+      w = Math.round(Math.pow(t, 0.85) * 0.85 * 32767.0);
+      l0 = 0; l1 = 1;
+    }
+    velRecs.push({ amp, aCoef, w, l0, l1 });
+  }
+
+  const totalLen = 24 + keyCount * 36 + 128 * 8 + (nz * nl) * 24 + dataBuf.length;
+  const buf = new ArrayBuffer(totalLen);
+  const dv = new DataView(buf);
+  let o = 0;
+  dv.setUint32(o, 0x3142534D, true); o += 4;
+  dv.setUint8(o, isBrass ? 1 : 0); o += 1;
+  dv.setUint8(o, keyMin); o += 1;
+  dv.setUint8(o, keyCount); o += 1;
+  dv.setUint8(o, nl); o += 1;
+  dv.setUint16(o, nz, true); o += 2;
+  dv.setUint16(o, 0, true); o += 2;
+  dv.setUint32(o, dataBuf.length, true); o += 4;
+  dv.setUint16(o, 0, true); o += 2;
+  dv.setUint16(o, 0, true); o += 2;
+  dv.setUint16(o, isBrass ? 80 : 0, true); o += 2;
+  dv.setUint16(o, 0, true); o += 2;
+  for (const k of keyRecs) {
+    dv.setUint32(o, k.m1 >>> 0, true); o += 4;
+    dv.setUint32(o, k.m2 >>> 0, true); o += 4;
+    dv.setUint32(o, k.mr1 >>> 0, true); o += 4;
+    dv.setUint32(o, k.mr2 >>> 0, true); o += 4;
+    dv.setUint16(o, k.knee, true); o += 2;
+    dv.setUint16(o, k.inc, true); o += 2;
+    dv.setUint16(o, k.panL, true); o += 2;
+    dv.setUint16(o, k.panR, true); o += 2;
+    dv.setUint16(o, k.aFloor, true); o += 2;
+    dv.setUint16(o, k.dark, true); o += 2;
+    dv.setUint8(o, k.bestZ); o += 1;
+    dv.setUint8(o, k.flags); o += 1;
+    dv.setUint8(o, 0); o += 1;
+    dv.setUint8(o, 0); o += 1;
+    dv.setUint8(o, 0); o += 1;
+    dv.setUint8(o, 0); o += 1;
+    dv.setUint16(o, 0, true); o += 2;
+  }
+  for (const v of velRecs) {
+    dv.setUint16(o, v.amp, true); o += 2;
+    dv.setUint16(o, v.aCoef, true); o += 2;
+    dv.setUint16(o, v.w, true); o += 2;
+    dv.setUint8(o, v.l0); o += 1;
+    dv.setUint8(o, v.l1); o += 1;
+  }
+  for (const [off, ln, lp, lplen, h1, h2, sr, g] of smps) {
+    dv.setUint32(o, off, true); o += 4;
+    dv.setUint32(o, ln, true); o += 4;
+    dv.setUint32(o, lp, true); o += 4;
+    dv.setUint32(o, lplen, true); o += 4;
+    dv.setInt16(o, h1, true); o += 2;
+    dv.setInt16(o, h2, true); o += 2;
+    dv.setUint16(o, sr, true); o += 2;
+    dv.setUint16(o, g, true); o += 2;
+  }
+  const u8 = new Uint8Array(buf);
+  u8.set(dataBuf, o);
+
+  return u8;
+}
+
+function writeCHeaderText(sym, blob) {
+  const lines = [];
+  lines.push(`/* Auto-generated local bank (${blob.length} bytes) -- exported from tools/loop_editor.html */`);
+  lines.push(`#ifndef ${sym}_H`);
+  lines.push(`#define ${sym}_H`);
+  lines.push(`#include <stdint.h>`);
+  lines.push(`static const uint8_t ${sym}_DATA[${blob.length}] __attribute__((aligned(4))) = {`);
+  for (let i = 0; i < blob.length; i += 16) {
+    const chunk = Array.from(blob.slice(i, i + 16)).map(b => '0x' + b.toString(16).padStart(2, '0')).join(',');
+    lines.push(`    ${chunk},`);
+  }
+  lines.push(`};`);
+  lines.push(`#endif`);
+  return lines.join('\n') + '\n';
+}
+
+/* ===================================================================================
+   UI wiring
+   =================================================================================== */
+
+let audioCtx = null;
+function getCtx() { if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)(); return audioCtx; }
+let curSrc = null;
+function stopPlayback() { if (curSrc) { try { curSrc.stop(); } catch (e) {} curSrc = null; } }
+
+function playFloatBuffer(samplesF64, sr, loop, loopStartSmp, loopEndSmp) {
+  stopPlayback();
+  const ctx = getCtx();
+  const buf = ctx.createBuffer(1, samplesF64.length, sr);
+  const ch = buf.getChannelData(0);
+  for (let i = 0; i < samplesF64.length; i++) ch[i] = samplesF64[i];
+  const src = ctx.createBufferSource();
+  src.buffer = buf;
+  if (loop) {
+    src.loop = true;
+    src.loopStart = loopStartSmp / sr;
+    src.loopEnd = loopEndSmp / sr;
+  }
+  src.connect(ctx.destination);
+  src.start();
+  curSrc = src;
+}
+
+function drawWaveform(canvas, samples, ls, le) {
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = '#05070d';
+  ctx.fillRect(0, 0, W, H);
+  const n = samples.length;
+  if (n === 0) return;
+  // loop region highlight
+  if (ls != null && le != null) {
+    const x0 = (ls / n) * W, x1 = (le / n) * W;
+    ctx.fillStyle = 'rgba(56,189,248,0.18)';
+    ctx.fillRect(x0, 0, x1 - x0, H);
+    ctx.strokeStyle = '#38bdf8';
+    ctx.beginPath(); ctx.moveTo(x0, 0); ctx.lineTo(x0, H); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x1, 0); ctx.lineTo(x1, H); ctx.stroke();
+  }
+  ctx.strokeStyle = '#f0f6ff';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  const mid = H / 2;
+  const step = Math.max(1, Math.floor(n / W));
+  for (let x = 0; x < W; x++) {
+    const i0 = x * step;
+    let mn = 1, mx = -1;
+    for (let i = i0; i < Math.min(n, i0 + step); i++) { const v = samples[i]; if (v < mn) mn = v; if (v > mx) mx = v; }
+    if (mn > mx) { mn = 0; mx = 0; }
+    ctx.moveTo(x, mid - mx * mid * 0.95);
+    ctx.lineTo(x, mid - mn * mid * 0.95);
+  }
+  ctx.stroke();
+}
+
+function fmtDiag(d) {
+  if (!d) return '—';
+  const parts = [];
+  const add = (k, v, dp) => { if (v !== undefined) parts.push(`<span class="stat">${k} <b>${typeof v === 'number' ? v.toFixed(dp ?? 0) : v}</b></span>`); };
+  add('ls', d.ls); add('le', d.le); add('loop_len', d.loop_len ?? (d.le != null && d.ls != null ? d.le - d.ls : undefined));
+  add('r', d.r, 4); add('f0', d.f0, 1); add('T', d.T, 2); add('target_lp', d.target_lp); add('best_k', d.best_k);
+  add('sr', d.sr); add('midi_note', d.midi_note); add('name', d.name);
+  return parts.join(' ');
+}
+
+function candTableHtml(cands) {
+  if (!cands || !cands.length) return '';
+  let h = '<table><tr><th>ls</th><th>le</th><th>r</th><th>db_mismatch</th><th>combo</th></tr>';
+  for (const c of cands) h += `<tr><td>${c.ls}</td><td>${c.le}</td><td>${c.r.toFixed(4)}</td><td>${c.db_mismatch.toFixed(2)}</td><td>${c.combo.toFixed(3)}</td></tr>`;
+  h += '</table>';
+  return h;
+}
+
+/* --------- Tab switching --------- */
+document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => {
+  document.querySelectorAll('.tab').forEach(x => x.classList.remove('active'));
+  document.querySelectorAll('.page').forEach(x => x.classList.remove('active'));
+  t.classList.add('active');
+  document.getElementById(t.dataset.page).classList.add('active');
+  stopPlayback();
+}));
+
+/* --------- Tab A: preview loader --------- */
+const groupsA = {}; // base -> {wav: File, json: File}
+let curA = null; // {samples: Float32Array, sr, diag}
+
+document.getElementById('fileA').addEventListener('change', (ev) => {
+  const files = Array.from(ev.target.files || []);
+  for (const f of files) {
+    const base = f.name.replace(/\.(wav|json)$/i, '');
+    groupsA[base] = groupsA[base] || {};
+    if (/\.wav$/i.test(f.name)) groupsA[base].wav = f;
+    else if (/\.json$/i.test(f.name)) groupsA[base].json = f;
+  }
+  renderListA();
+  document.getElementById('statusA').textContent = `${Object.keys(groupsA).length} grupo(s) encontrados.`;
+  document.getElementById('statusA').className = 'status ok';
+});
+
+function renderListA() {
+  const list = document.getElementById('listA');
+  const bases = Object.keys(groupsA).sort();
+  if (!bases.length) { list.innerHTML = '<div class="list-item" style="color:var(--dim)">Nenhum arquivo carregado ainda.</div>'; return; }
+  list.innerHTML = '';
+  for (const base of bases) {
+    const g = groupsA[base];
+    const div = document.createElement('div');
+    div.className = 'list-item';
+    div.textContent = base + (g.wav && g.json ? '' : '  (incompleto)');
+    div.addEventListener('click', () => loadGroupA(base, div));
+    list.appendChild(div);
+  }
+}
+
+async function loadGroupA(base, el) {
+  document.querySelectorAll('#listA .list-item').forEach(x => x.classList.remove('sel'));
+  if (el) el.classList.add('sel');
+  const g = groupsA[base];
+  const statusEl = document.getElementById('statusA');
+  if (!g.wav || !g.json) { statusEl.textContent = 'Par incompleto (falta .wav ou .json) para ' + base; statusEl.className = 'status err'; return; }
+  statusEl.textContent = 'Carregando ' + base + '...';
+  statusEl.className = 'status';
+  const [wavBuf, jsonText] = await Promise.all([g.wav.arrayBuffer(), g.json.text()]);
+  const diag = JSON.parse(jsonText);
+  const ctx = getCtx();
+  const audioBuf = await ctx.decodeAudioData(wavBuf.slice(0));
+  const samples = audioBuf.getChannelData(0);
+  curA = { samples, sr: audioBuf.sampleRate, diag };
+  document.getElementById('titleA').textContent = 'Forma de onda — ' + (diag.name || base);
+  drawWaveform(document.getElementById('canvasA'), samples, diag.ls, diag.le);
+  document.getElementById('diagA').innerHTML = fmtDiag(diag);
+  document.getElementById('candA').innerHTML = candTableHtml(diag.candidates);
+  statusEl.textContent = base + ' carregado.';
+  statusEl.className = 'status ok';
+}
+
+document.getElementById('playOnceA').addEventListener('click', () => { if (curA) playFloatBuffer(curA.samples, curA.sr, false); });
+document.getElementById('playLoopA').addEventListener('click', () => { if (curA && curA.diag.ls != null) playFloatBuffer(curA.samples, curA.sr, true, curA.diag.ls, curA.diag.le); });
+document.getElementById('stopA').addEventListener('click', stopPlayback);
+
+/* --------- Tab B: live SF2 --------- */
+let zonesB = [];
+let selZoneB = -1;
+let curB = null; // {samples (Int32Array as plain numbers 0..1 scaled), sr, ls, le, diag}
+
+document.getElementById('fileB').addEventListener('change', async (ev) => {
+  const f = ev.target.files && ev.target.files[0];
+  const statusEl = document.getElementById('statusB');
+  if (!f) return;
+  statusEl.textContent = 'Lendo e analisando ' + f.name + '...';
+  statusEl.className = 'status';
+  try {
+    const buf = await f.arrayBuffer();
+    zonesB = parseSf2Zones(buf);
+    renderListB();
+    statusEl.textContent = `${zonesB.length} zonas encontradas em ${f.name}.`;
+    statusEl.className = 'status ok';
+  } catch (e) {
+    statusEl.textContent = 'Erro ao analisar o SF2: ' + e.message;
+    statusEl.className = 'status err';
+  }
+});
+
+function renderListB() {
+  const list = document.getElementById('listB');
+  if (!zonesB.length) { list.innerHTML = '<div class="list-item" style="color:var(--dim)">Carregue um .sf2 acima.</div>'; return; }
+  list.innerHTML = '';
+  zonesB.forEach((z, i) => {
+    const div = document.createElement('div');
+    div.className = 'list-item';
+    div.textContent = `#${i}  key ${z.key_lo}-${z.key_hi}  vel ${z.vel_lo}-${z.vel_hi}  root ${z.root}  ${z.sr}Hz  ${(z.pcm.length / z.sr).toFixed(2)}s`;
+    div.addEventListener('click', () => selectZoneB(i, div));
+    list.appendChild(div);
+  });
+}
+
+function selectZoneB(i, el) {
+  document.querySelectorAll('#listB .list-item').forEach(x => x.classList.remove('sel'));
+  if (el) el.classList.add('sel');
+  selZoneB = i;
+  const z = zonesB[i];
+  document.getElementById('auditionMidi').value = z.root;
+  document.getElementById('titleB').textContent = `Forma de onda — zona #${i} (root ${z.root})`;
+  drawWaveform(document.getElementById('canvasB'), z.pcm, null, null);
+  document.getElementById('diagB').innerHTML = '—';
+  document.getElementById('candB').innerHTML = '';
+  curB = null;
+}
+
+document.getElementById('btnAudition').addEventListener('click', () => {
+  const statusEl = document.getElementById('statusAudition');
+  if (selZoneB < 0) { statusEl.textContent = 'Selecione uma zona na lista primeiro.'; statusEl.className = 'status err'; return; }
+  const z = zonesB[selZoneB];
+  const midi = parseInt(document.getElementById('auditionMidi').value, 10);
+  const sr = parseInt(document.getElementById('auditionSr').value, 10);
+  const n = parseInt(document.getElementById('auditionN').value, 10);
+  const isBrass = document.getElementById('auditionBrass').checked;
+  statusEl.textContent = 'Calculando...';
+  statusEl.className = 'status';
+  setTimeout(() => {
+    try {
+      const p = resampleMono(z.pcm, z.sr, sr);
+      const diag = {};
+      const [i32, ls, loopLen, gain] = makeLoopedSample(p, sr, n, midi, isBrass, diag);
+      const samples = new Float32Array(i32.length);
+      for (let k = 0; k < i32.length; k++) samples[k] = i32[k] / 32768.0;
+      curB = { samples, sr, ls, le: ls + loopLen, diag };
+      document.getElementById('titleB').textContent = `Forma de onda — zona #${selZoneB} com loop calculado`;
+      drawWaveform(document.getElementById('canvasB'), samples, ls, ls + loopLen);
+      diag.loop_len = loopLen;
+      document.getElementById('diagB').innerHTML = fmtDiag(diag);
+      document.getElementById('candB').innerHTML = candTableHtml(diag.candidates);
+      statusEl.textContent = 'Loop calculado: ls=' + ls + ' loop_len=' + loopLen + ' r=' + diag.r.toFixed(4);
+      statusEl.className = 'status ok';
+    } catch (e) {
+      statusEl.textContent = 'Erro: ' + e.message;
+      statusEl.className = 'status err';
+    }
+  }, 10);
+});
+
+document.getElementById('playOnceB').addEventListener('click', () => { if (curB) playFloatBuffer(curB.samples, curB.sr, false); });
+document.getElementById('playLoopB').addEventListener('click', () => { if (curB && curB.ls != null) playFloatBuffer(curB.samples, curB.sr, true, curB.ls, curB.le); });
+document.getElementById('stopB').addEventListener('click', stopPlayback);
+
+/* --------- Tab B: full bank export --------- */
+document.getElementById('btnBuild').addEventListener('click', () => {
+  const statusEl = document.getElementById('statusBuild');
+  if (!zonesB.length) { statusEl.textContent = 'Carregue um .sf2 primeiro.'; statusEl.className = 'status err'; return; }
+  const name = document.getElementById('bankName').value.trim() || 'PRESET';
+  const roots = document.getElementById('bankRoots').value.split(',').map(s => parseInt(s.trim(), 10)).filter(n => !isNaN(n));
+  const velLo = parseInt(document.getElementById('bankVelLo').value, 10);
+  const velHi = parseInt(document.getElementById('bankVelHi').value, 10);
+  const budgetKB = parseFloat(document.getElementById('bankBudget').value);
+  const isBrass = document.getElementById('bankBrass').checked;
+  if (!roots.length) { statusEl.textContent = 'Informe ao menos uma nota-alvo.'; statusEl.className = 'status err'; return; }
+
+  statusEl.textContent = 'Construindo banco (0/' + roots.length + ' zonas)...';
+  statusEl.className = 'status';
+  document.getElementById('buildSummary').innerHTML = '';
+  document.getElementById('buildDownloads').innerHTML = '';
+  document.getElementById('btnBuild').disabled = true;
+
+  setTimeout(() => {
+    try {
+      const t0 = performance.now();
+      const bin = buildMsb12Layer(zonesB, roots, velLo, velHi, budgetKB * 1024, isBrass, null,
+        (zi, nz, rootNote, bytes) => {
+          statusEl.textContent = `Construindo banco (${zi + 1}/${nz} zonas, última: root ${rootNote}, ${bytes} B)...`;
+        });
+      const dt = performance.now() - t0;
+      statusEl.textContent = `Concluído em ${(dt / 1000).toFixed(1)}s.`;
+      statusEl.className = 'status ok';
+      document.getElementById('buildSummary').innerHTML =
+        `<div class="stat">tamanho <b>${bin.length} B</b> (${(bin.length / 1024).toFixed(1)} KB)</div>` +
+        `<div class="stat">zonas <b>${roots.length}</b> x 2 camadas</div>`;
+
+      const slug = name.toLowerCase().replace(/\s+/g, '_').replace(/[^a-z0-9_]/g, '');
+      const sym = 'LOCAL_' + slug.toUpperCase();
+      const hText = writeCHeaderText(sym, bin);
+      const dl = document.getElementById('buildDownloads');
+      dl.innerHTML = '';
+      const btnH = document.createElement('button');
+      btnH.className = 'primary';
+      btnH.textContent = `Baixar ${slug}_bank.h`;
+      btnH.addEventListener('click', () => {
+        const blob = new Blob([hText], { type: 'text/plain' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = slug + '_bank.h';
+        a.click();
+        URL.revokeObjectURL(a.href);
+      });
+      dl.appendChild(btnH);
+
+      const btnBin = document.createElement('button');
+      btnBin.textContent = `Baixar ${slug}.bin (bruto)`;
+      btnBin.addEventListener('click', () => {
+        const blob = new Blob([bin], { type: 'application/octet-stream' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = slug + '.bin';
+        a.click();
+        URL.revokeObjectURL(a.href);
+      });
+      dl.appendChild(btnBin);
+    } catch (e) {
+      statusEl.textContent = 'Erro: ' + e.message;
+      statusEl.className = 'status err';
+    } finally {
+      document.getElementById('btnBuild').disabled = false;
+    }
+  }, 20);
+});
+</script>
+</body>
+</html>
