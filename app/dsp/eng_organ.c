@@ -340,6 +340,7 @@ void organ_init(organ_state_t *o)
     o->od_bass      = 5u;      /* 3-Band Overdrive Tone Stack: 5 = flat (0..10) */
     o->od_mid       = 5u;
     o->od_treb      = 5u;
+    o->perc_vol     = 100u;    /* Percussion trigger volume (100 = full, unchanged default) */
     o->glue_amt     = 100u;    /* 6550 Tube + Iron Transformer glue depth (100 = full, unchanged default) */
     o->lim_amt      = 100u;    /* Stage 6 peak limiter depth (100 = full, unchanged default) */
     o->leslie_depth = 100u;    /* Stage 3 Leslie crossover+formant+delay wet amount (100 = full, unchanged default) */
@@ -384,7 +385,7 @@ void organ_note_on(organ_state_t *o, int key, int vel)
         return;
     if (o->key_state[k] != 1u) {
         if (o->p.perc_on && o->held_count == 0u) {
-            float p_base = o->p.perc_soft ? 6.50f : 11.50f;
+            float p_base = (o->p.perc_soft ? 6.50f : 11.50f) * (float)(o->perc_vol > 100u ? 100u : o->perc_vol) * 0.01f;
             /* Compensate 2nd harmonic (4') sitting near Leslie crossover valley so 2nd & 3rd pop equally! */
             o->perc_env = o->p.perc_3rd ? p_base : (p_base * 1.40f);
         }
@@ -728,7 +729,7 @@ void organ_render_block(organ_state_t *o, int32_t *outL, int32_t *outR, int32_t 
             1.1749f, 1.3804f, 1.6218f, 1.9055f, 2.2387f, 2.6303f
         };
         float ao_amt   = (float)(o->pre_glue > 100u ? 100u : o->pre_glue) * 0.01f;
-        float ao_comp  = 1.0f / (1.0f + 0.252f * ao_amt); /* b045: tracks the +40% AO-28 impact below */
+        float ao_comp  = 1.0f / (1.0f + 0.504f * ao_amt); /* b049: tracks the +100% further WOODY impact below */
         /* Inverted TAPE: 100 = wide open (bypass), 0 = warm closed roll-off (~2.6 kHz) */
         float tape_amt = (float)(100u - (o->tape_warm > 100u ? 100u : o->tape_warm)) * 0.01f;
         /* b045: +40% TAPE impact, floor-clamped so the one-pole LP coefficient never goes <= 0 */
@@ -792,18 +793,21 @@ void organ_render_block(organ_state_t *o, int32_t *outL, int32_t *outR, int32_t 
             /* Stage 1: Clean float scale with +3 dB transient headroom so Percussion pops near 0 dBFS cleanly */
             x *= 1220.0f;
 
-            /* Stage 1b: AO-28 Pre-Leslie Tube Warmth (100-750 Hz body + H2 harmonics up to ~2.3 kHz) */
+            /* Stage 1b: WOODY Pre-Leslie Tube Warmth (100-750 Hz body + H2 harmonics up to ~2.3 kHz) --
+             * modeled on the real Hammond AO-28 tube preamp box; renamed b049 since this low-mid body
+             * + even-harmonic boost is literally what reads as "woody"/analog, and its depth was
+             * doubled on top of b045's +40% so the knob is clearly audible across its whole range. */
             if (ao_amt > 0.0f) {
                 float xn = x * (1.0f / 12288.0f);
                 float ao_hp, h2_raw, h2_ac;
                 o->ao_hp_lp += (xn - o->ao_hp_lp) * 0.014147f;    /* 100 Hz HPF corner */
                 ao_hp = xn - o->ao_hp_lp;
                 o->ao_lp += (ao_hp - o->ao_lp) * 0.101346f;       /* 750 Hz LPF corner */
-                h2_raw = o->ao_lp * o->ao_lp * 0.22f;             /* H2 spans ~200 Hz .. 2.3 kHz */
+                h2_raw = o->ao_lp * o->ao_lp * 0.44f;             /* b049: +100% H2, spans ~200 Hz .. 2.3 kHz */
                 h2_ac  = h2_raw - o->ao_dc_x + 0.9974f * o->ao_dc_y; /* 18 Hz DC block */
                 o->ao_dc_x = h2_raw;
                 o->ao_dc_y = h2_ac;
-                x = (x + (o->ao_lp * 0.336f + h2_ac * 0.476f) * (12288.0f * ao_amt)) * ao_comp; /* b045: +40% */
+                x = (x + (o->ao_lp * 0.672f + h2_ac * 0.952f) * (12288.0f * ao_amt)) * ao_comp; /* b049: +100% */
             }
 
             /* Stage 2: 2x-Oversampled Overdrive (Leslie 122 or Marshall Major 200W) + 3-Band Tone Stack.

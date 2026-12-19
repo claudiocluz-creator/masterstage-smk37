@@ -1306,7 +1306,7 @@ static void knobs_of(int page, knob_t *k)
             const organ_state_t *og = &stage_mix.slot[0].u.organ;
             const organ_params_t *p = &og->p;
             if (stage_para_sub == 0u) {
-                /* 1/4 DRAW 1-7: K1..K4 = 16', 5-1/3', 8', 4' */
+                /* 1/5 DRAW 1-7: K1..K4 = 16', 5-1/3', 8', 4' */
                 int j;
                 for (j = 0; j < 4; j++) {
                     k[j].label = DBL[j];
@@ -1314,7 +1314,7 @@ static void knobs_of(int page, knob_t *k)
                     k[j].amt = p->drawbar[j] / 8.0f;
                 }
             } else if (stage_para_sub == 1u) {
-                /* 2/4 DB8-9+B3: K1..K4 = 1-1/3', 1', CLICK, PERC */
+                /* 2/5 DB8-9+B3: K1..K4 = 1-1/3', 1', CLICK, PERC */
                 k[0].label = DBL[7]; itoa_s((int)p->drawbar[7], k[0].value); k[0].amt = p->drawbar[7] / 8.0f;
                 k[1].label = DBL[8]; itoa_s((int)p->drawbar[8], k[1].value); k[1].amt = p->drawbar[8] / 8.0f;
                 k[2].label = "click"; itoa_s((int)p->key_click, k[2].value); k[2].amt = p->key_click / 100.0f;
@@ -1322,9 +1322,9 @@ static void knobs_of(int page, knob_t *k)
                 cat_s(k[3].value, !p->perc_on ? "OFF" : p->perc_3rd ? "3RD" : "2ND");
                 k[3].n = 3; k[3].cur = !p->perc_on ? 0 : p->perc_3rd ? 2 : 1;
             } else if (stage_para_sub == 2u) {
-                /* 3/4 PRE+LESL: K1..K4 = BODY, AO-28, CAB, TAPE (low -> high!) */
+                /* 3/5 PRE+LESL: K1..K4 = BODY, WOODY, CAB, TAPE (low -> high!) */
                 k[0].label = "body"; pct_text(k[0].value, og->cab_body); k[0].amt = og->cab_body / 100.0f;
-                k[1].label = "ao-28";
+                k[1].label = "woody";
                 if (og->pre_glue == 0) cat_s(k[1].value, "OFF"); else pct_text(k[1].value, og->pre_glue);
                 k[1].amt = og->pre_glue / 100.0f;
                 k[2].label = "cab";
@@ -1363,7 +1363,9 @@ static void knobs_of(int page, knob_t *k)
                 k[2].label = "lesdpth";
                 if (og->leslie_depth == 0) cat_s(k[2].value, "OFF"); else pct_text(k[2].value, og->leslie_depth);
                 k[2].amt = og->leslie_depth / 100.0f;
-                k[3].label = 0; k[3].value[0] = 0; k[3].amt = -1.0f; k[3].n = 0; k[3].cur = 0;
+                k[3].label = "p.vol";
+                if (og->perc_vol == 0) cat_s(k[3].value, "OFF"); else pct_text(k[3].value, og->perc_vol);
+                k[3].amt = og->perc_vol / 100.0f;
             }
         } else if (stage_mix.slot[0].eng == ENG_VA) {
             const va_state_t *vs = &stage_mix.slot[0].u.va;
@@ -1714,6 +1716,7 @@ static void knob_turn(int page, int i, int d)
                 if (i == 0) og->glue_amt = (uint8_t)clamp((int)og->glue_amt + d * 4, 0, 100);
                 else if (i == 1) og->lim_amt = (uint8_t)clamp((int)og->lim_amt + d * 4, 0, 100);
                 else if (i == 2) og->leslie_depth = (uint8_t)clamp((int)og->leslie_depth + d * 4, 0, 100);
+                else if (i == 3) og->perc_vol = (uint8_t)clamp((int)og->perc_vol + d * 4, 0, 100);
             }
         } else if (stage_mix.slot[0].eng == ENG_VA) {
             va_state_t *vs = &stage_mix.slot[0].u.va;

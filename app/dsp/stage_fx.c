@@ -20,7 +20,7 @@ void stage_fx_defaults(stage_fx_params_t *p)
     p->delay_mix    = 0;
     p->delay_time   = 45;
     p->delay_fb     = 35;
-    p->reverb_mix   = 8;
+    p->reverb_mix   = 0;
     p->reverb_size  = 50;
     p->reverb_damp  = 40;
     p->mod_type     = FX_MOD_OFF;

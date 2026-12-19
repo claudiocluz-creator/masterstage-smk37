@@ -125,6 +125,7 @@ typedef struct {
     uint8_t        od_bass;                 /* 0..10 Overdrive Tone Stack Bass (5 = flat) */
     uint8_t        od_mid;                  /* 0..10 Overdrive Tone Stack Mid  (5 = flat) */
     uint8_t        od_treb;                 /* 0..10 Overdrive Tone Stack Treble (5 = flat) */
+    uint8_t        perc_vol;                /* 0..100 Percussion trigger volume (default 100, scales the base pop level) */
     uint8_t        glue_amt;                /* 0..100 always-on 6550 Tube + Iron Transformer glue depth (default 100) */
     uint8_t        lim_amt;                 /* 0..100 Stage 6 transparent peak limiter depth (default 100) */
     uint8_t        leslie_depth;            /* 0..100 Stage 3 Leslie crossover+formant+delay wet amount (default 100) */
