@@ -74,6 +74,10 @@
   #cardVA h2 { color: var(--purple); }
   #cardVA input[type="range"] { accent-color: var(--purple); }
   #cardVA .val, #cardVA .osc-title { color: var(--purple); }
+  #cardEP { border-top: 2px solid var(--mint); }
+  #cardEP h2 { color: var(--mint); }
+  #cardEP input[type="range"] { accent-color: var(--mint); }
+  #cardEP .val, #cardEP .osc-title { color: var(--mint); }
   /* FX 4-Channel Color Language (FCOL[4]: Cyan, Mint, Purple, Orange) */
   #fxCard1 { border-top: 2px solid var(--cyan); }
   #fxCard1 h2, #fxCard1 .val { color: var(--cyan); }
@@ -214,6 +218,59 @@
           <label><input type="checkbox" id="orgRotary" checked> Rotary</label>
           <label><input type="checkbox" id="orgFast"> Fast</label>
         </div>
+
+        <div class="osc-box">
+          <div class="osc-title">BODY / COLOR (Pós-Cabinet)</div>
+          <div class="row"><label>Body / Wood</label>
+            <input type="range" id="orgBody" min="0" max="100" value="45" title="15in cabinet body"><span class="val" id="orgBodyV">45</span>
+            <input type="range" id="orgWood" min="0" max="100" value="15" title="250-850Hz + H2 warmth"><span class="val" id="orgWoodV">15</span>
+          </div>
+          <div class="row"><label>Cab / Tape</label>
+            <input type="range" id="orgCab" min="0" max="100" value="62" title="400-2500Hz cab resonance"><span class="val" id="orgCabV">62</span>
+            <input type="range" id="orgTape" min="0" max="100" value="25" title="Magnetic tape roll-off"><span class="val" id="orgTapeV">25</span>
+          </div>
+          <div class="row"><label>Leak / Grit</label>
+            <input type="range" id="orgLeak" min="0" max="100" value="50" title="B3 magnetic crosstalk"><span class="val" id="orgLeakV">50</span>
+            <input type="range" id="orgGrit" min="0" max="100" value="0" title="Guitar-cab cone breakup, 1.5-4kHz"><span class="val" id="orgGritV">0</span>
+          </div>
+          <div class="row"><label>Glue / Air</label>
+            <input type="range" id="orgGlue" min="0" max="100" value="100" title="6550 Tube + Iron Transformer glue"><span class="val" id="orgGlueV">100</span>
+            <input type="range" id="orgAir" min="0" max="10" value="5" title="5kHz air shelf, 5=flat"><span class="val" id="orgAirV">5</span>
+          </div>
+        </div>
+
+        <div class="osc-box">
+          <div class="osc-title">LESLIE CORE</div>
+          <div class="row"><label>Depth / Width</label>
+            <input type="range" id="orgLesDepth" min="0" max="100" value="100" title="Crossover+formant+delay wet"><span class="val" id="orgLesDepthV">100</span>
+            <input type="range" id="orgWidth" min="0" max="100" value="100" title="Stereo width 0=mono..100=180deg"><span class="val" id="orgWidthV">100</span>
+          </div>
+          <div class="row"><label>Horn Bal (0..12)</label><input type="range" id="orgHorn" min="0" max="12" value="6" title="6=0dB, 0=-6dB, 12=+6dB"><span class="val" id="orgHornV">6</span></div>
+          <div class="row"><label>Rotor Slow / Fast (0.1Hz)</label>
+            <input type="range" id="orgRotSlow" min="3" max="60" value="7"><span class="val" id="orgRotSlowV">7</span>
+            <input type="range" id="orgRotFast" min="40" max="100" value="65"><span class="val" id="orgRotFastV">65</span>
+          </div>
+          <div class="row"><label>CV Mode</label>
+            <select id="orgCvMode" style="flex:1;">
+              <option value="0" selected>OFF</option><option value="1">V1</option><option value="2">V2</option><option value="3">V3</option>
+              <option value="4">C1</option><option value="5">C2</option><option value="6">C3</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="osc-box">
+          <div class="osc-title">AMP / DRIVE + EQ</div>
+          <div class="row"><label>Amp Type</label>
+            <select id="orgAmp" style="flex:1;"><option value="0" selected>122 Tube (6550)</option><option value="1">Marshall Major (KT88)</option></select>
+            <label style="min-width:34px;">Limit</label><input type="range" id="orgLimit" min="0" max="100" value="100" title="Peak limiter depth"><span class="val" id="orgLimitV">100</span>
+          </div>
+          <div class="row"><label>OD Bass/Mid/Treb (0..10)</label>
+            <input type="range" id="orgOdBass" min="0" max="10" value="5"><span class="val" id="orgOdBassV">5</span>
+            <input type="range" id="orgOdMid" min="0" max="10" value="5"><span class="val" id="orgOdMidV">5</span>
+            <input type="range" id="orgOdTreb" min="0" max="10" value="5"><span class="val" id="orgOdTrebV">5</span>
+          </div>
+          <div class="row"><label>Percussion Vol</label><input type="range" id="orgPercVol" min="0" max="100" value="100" title="Pop trigger volume"><span class="val" id="orgPercVolV">100</span></div>
+        </div>
       </div>
 
       <!-- FM 6-OP -->
@@ -278,6 +335,36 @@
             <input type="range" id="fmL1" min="0" max="99" value="75" title="L2"><span class="val" id="fmL1V">75</span>
             <input type="range" id="fmL2" min="0" max="99" value="0" title="L3"><span class="val" id="fmL2V">0</span>
             <input type="range" id="fmL3" min="0" max="99" value="0" title="L4"><span class="val" id="fmL3V">0</span>
+          </div>
+        </div>
+
+        <div class="osc-box">
+          <div class="osc-title">FILTRO PÓS-FM / CARÁTER</div>
+          <div class="row"><label>Cutoff / Reso</label>
+            <input type="range" id="fmCutoff" min="0" max="100" value="100" title="100=wide open"><span class="val" id="fmCutoffV">100</span>
+            <input type="range" id="fmReso" min="0" max="100" value="0"><span class="val" id="fmResoV">0</span>
+          </div>
+          <div class="row"><label>Filt Type / F.Env / F.Dec</label>
+            <select id="fmFiltType" style="flex:1;"><option value="0" selected>LP 12dB</option><option value="1">LP 24dB</option><option value="2">Band-Pass</option><option value="3">High-Pass</option></select>
+            <input type="range" id="fmFiltEnv" min="-100" max="100" value="0" title="Bipolar filter env amount"><span class="val" id="fmFiltEnvV">0</span>
+            <input type="range" id="fmFiltDec" min="0" max="100" value="50"><span class="val" id="fmFiltDecV">50</span>
+          </div>
+          <div class="row"><label>Key Track / Drive</label>
+            <input type="range" id="fmKeyTrack" min="0" max="100" value="0"><span class="val" id="fmKeyTrackV">0</span>
+            <input type="range" id="fmDrive" min="0" max="100" value="0" title="Warm post-FM overdrive"><span class="val" id="fmDriveV">0</span>
+          </div>
+          <div class="row"><label>Env Dec / Detune</label>
+            <input type="range" id="fmEnvDec" min="0" max="100" value="50" title="Global decay scale, 50=1.0x"><span class="val" id="fmEnvDecV">50</span>
+            <input type="range" id="fmDetuneAmt" min="0" max="100" value="0" title="Op/chorus detune spread"><span class="val" id="fmDetuneAmtV">0</span>
+          </div>
+          <div class="row"><label>Mod Ratio / DAC</label>
+            <input type="range" id="fmModRatio" min="-2" max="4" value="0" title="Real-time modulator harmonic shift"><span class="val" id="fmModRatioV">0</span>
+            <select id="fmDacMode" style="flex:1;"><option value="0" selected>Clean 16-bit</option><option value="1">DX7 12-bit DAC</option></select>
+          </div>
+          <div class="row"><label>Analog Drift / Poly / Glide</label>
+            <input type="range" id="fmAnalogDrift" min="0" max="100" value="0" title="Per-voice analog pitch drift"><span class="val" id="fmAnalogDriftV">0</span>
+            <select id="fmPolyMode" style="max-width:90px;"><option value="0" selected>Poly</option><option value="1">Mono</option><option value="2">Legato</option></select>
+            <input type="range" id="fmGlide" min="0" max="100" value="0"><span class="val" id="fmGlideV">0</span>
           </div>
         </div>
       </div>
@@ -357,6 +444,105 @@
         <div class="row"><label>PolyMod / Spread</label>
           <input type="range" id="vaPmod" min="0" max="100" value="18" title="Poly-Mod"><span class="val" id="vaPmodV">18</span>
           <input type="range" id="vaSpr" min="0" max="100" value="60" title="Stereo Spread"><span class="val" id="vaSprV">60</span>
+        </div>
+
+        <div class="osc-box">
+          <div class="osc-title">GAIA / MICROKORG EXTENSIONS</div>
+          <div class="row"><label>Filt Drive / Key Track</label>
+            <input type="range" id="vaFiltDrive" min="0" max="100" value="0" title="MS-20/microKORG pre-filter saturation"><span class="val" id="vaFiltDriveV">0</span>
+            <input type="range" id="vaKeyTrack" min="0" max="100" value="50" title="Filter Key Follow, 50=classic"><span class="val" id="vaKeyTrackV">50</span>
+          </div>
+          <div class="row"><label>F.Env Bip / Pitch Env</label>
+            <input type="range" id="vaFiltEnvBip" min="-100" max="100" value="0" title="Bipolar filter env depth"><span class="val" id="vaFiltEnvBipV">0</span>
+            <input type="range" id="vaPitchEnvAmt" min="-24" max="24" value="0" title="Bipolar pitch env, semitones"><span class="val" id="vaPitchEnvAmtV">0</span>
+          </div>
+          <div class="row"><label>LFO1 Fade / LFO2 Rate</label>
+            <input type="range" id="vaLfoFade" min="0" max="100" value="0" title="LFO1 fade-in delay"><span class="val" id="vaLfoFadeV">0</span>
+            <input type="range" id="vaLfo2Rate" min="0" max="100" value="0" title="LFO2 rate, independent 2nd LFO"><span class="val" id="vaLfo2RateV">0</span>
+          </div>
+          <div class="row"><label>Analog Drift</label><input type="range" id="vaAnalogDrift" min="0" max="100" value="0" title="Organic per-voice pitch drift"><span class="val" id="vaAnalogDriftV">0</span></div>
+        </div>
+
+        <div class="osc-box" style="border-color:var(--purple);">
+          <div class="osc-title" style="color:var(--purple);">VIRTUAL PATCH MATRIX (4 slots)</div>
+          <div class="row"><label>Patch 1</label>
+            <select id="vaVpSrc0" style="flex:1;"><option value="0" selected>Off</option><option value="1">LFO</option><option value="2">FiltEnv</option><option value="3">Velocity</option><option value="4">ModWheel</option></select>
+            <select id="vaVpDst0" style="flex:1;"><option value="0" selected>Cutoff</option><option value="1">Pitch</option><option value="2">OSC2 Semi</option><option value="3">Reso</option><option value="4">PW</option><option value="5">Pan</option></select>
+            <input type="range" id="vaVpAmt0" min="-64" max="63" value="0"><span class="val" id="vaVpAmt0V">0</span>
+          </div>
+          <div class="row"><label>Patch 2</label>
+            <select id="vaVpSrc1" style="flex:1;"><option value="0" selected>Off</option><option value="1">LFO</option><option value="2">FiltEnv</option><option value="3">Velocity</option><option value="4">ModWheel</option></select>
+            <select id="vaVpDst1" style="flex:1;"><option value="0" selected>Cutoff</option><option value="1">Pitch</option><option value="2">OSC2 Semi</option><option value="3">Reso</option><option value="4">PW</option><option value="5">Pan</option></select>
+            <input type="range" id="vaVpAmt1" min="-64" max="63" value="0"><span class="val" id="vaVpAmt1V">0</span>
+          </div>
+          <div class="row"><label>Patch 3</label>
+            <select id="vaVpSrc2" style="flex:1;"><option value="0">Off</option><option value="1" selected>LFO</option><option value="2">FiltEnv</option><option value="3">Velocity</option><option value="4">ModWheel</option></select>
+            <select id="vaVpDst2" style="flex:1;"><option value="0">Cutoff</option><option value="1">Pitch</option><option value="2" selected>OSC2 Semi</option><option value="3">Reso</option><option value="4">PW</option><option value="5">Pan</option></select>
+            <input type="range" id="vaVpAmt2" min="-64" max="63" value="0"><span class="val" id="vaVpAmt2V">0</span>
+          </div>
+          <div class="row"><label>Patch 4</label>
+            <select id="vaVpSrc3" style="flex:1;"><option value="0" selected>Off</option><option value="1">LFO</option><option value="2">FiltEnv</option><option value="3">Velocity</option><option value="4">ModWheel</option></select>
+            <select id="vaVpDst3" style="flex:1;"><option value="0" selected>Cutoff</option><option value="1">Pitch</option><option value="2">OSC2 Semi</option><option value="3">Reso</option><option value="4">PW</option><option value="5">Pan</option></select>
+            <input type="range" id="vaVpAmt3" min="-64" max="63" value="0"><span class="val" id="vaVpAmt3V">0</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- RHODES / WURLI EP (Físico) -->
+      <div class="card" id="cardEP">
+        <h2>Rhodes / Wurli EP · Físico</h2>
+
+        <div class="osc-box">
+          <div class="osc-title">GERAÇÃO (Tine / Bark / Decay)</div>
+          <div class="row"><label>Tine / Bark</label>
+            <input type="range" id="epTine" min="0" max="100" value="55" title="Bell/tine overtone level"><span class="val" id="epTineV">55</span>
+            <input type="range" id="epBark" min="0" max="100" value="40" title="Velocity-sensitive asymmetric pickup bark"><span class="val" id="epBarkV">40</span>
+          </div>
+          <div class="row"><label>Decay / Thump</label>
+            <input type="range" id="epDecay" min="0" max="100" value="60" title="Sustain decay time"><span class="val" id="epDecayV">60</span>
+            <input type="range" id="epThump" min="0" max="100" value="30" title="Mechanical hammer thump"><span class="val" id="epThumpV">30</span>
+          </div>
+          <div class="row"><label>Trem Depth / Rate</label>
+            <input type="range" id="epTremDepth" min="0" max="100" value="25" title="Suitcase stereo / Wurli mono tremolo"><span class="val" id="epTremDepthV">25</span>
+            <input type="range" id="epTremRate" min="0" max="100" value="35" title="~1..8 Hz"><span class="val" id="epTremRateV">35</span>
+          </div>
+          <div class="row">
+            <label><input type="checkbox" id="epStereoPan" checked> Stereo Autopan (Suitcase)</label>
+            <label>Tine Ratio</label><input type="range" id="epTineRatio" min="0" max="100" value="0" title="Overtone preset index"><span class="val" id="epTineRatioV">0</span>
+          </div>
+        </div>
+
+        <div class="osc-box">
+          <div class="osc-title">AMP / CARÁTER</div>
+          <div class="row"><label>Amp Type</label>
+            <select id="epAmpType" style="flex:1;"><option value="0" selected>Suitcase</option><option value="1">Twin Reverb</option><option value="2">Wurli</option><option value="3">Direct</option></select>
+            <label style="min-width:34px;">Drive</label><input type="range" id="epAmpDrive" min="0" max="100" value="0" title="Vintage amp tube overdrive"><span class="val" id="epAmpDriveV">0</span>
+          </div>
+          <div class="row"><label>Tone / Symmetry</label>
+            <input type="range" id="epTone" min="0" max="100" value="50" title="Output warmth/brightness"><span class="val" id="epToneV">50</span>
+            <input type="range" id="epSymmetry" min="0" max="100" value="30" title="Magnetic pickup 2nd harm warmth"><span class="val" id="epSymmetryV">30</span>
+          </div>
+          <div class="row"><label>Key Off / Tine Tone</label>
+            <input type="range" id="epKeyOff" min="0" max="100" value="20" title="Damper felt release noise"><span class="val" id="epKeyOffV">20</span>
+            <input type="range" id="epTineTone" min="0" max="100" value="50" title="Tine decay/sparkle"><span class="val" id="epTineToneV">50</span>
+          </div>
+        </div>
+
+        <div class="osc-box">
+          <div class="osc-title">LAYERS HÍBRIDOS (PCM + Físico)</div>
+          <div class="row"><label>Attack Sample</label>
+            <select id="epAtkSmp" style="flex:1;"><option value="0" selected>OFF</option><option value="1">Mk1</option><option value="2">Wurli</option><option value="3">Clav</option><option value="4">CP80</option><option value="5">USER</option></select>
+            <input type="range" id="epAtkLvl" min="0" max="100" value="0" title="Attack sample mix level"><span class="val" id="epAtkLvlV">0</span>
+          </div>
+          <div class="row"><label>Body Sample</label>
+            <select id="epBodySmp" style="flex:1;"><option value="0" selected>OFF</option><option value="1">Suitcase</option><option value="2">Mk1</option><option value="3">Wurli</option><option value="4">Dyno</option><option value="5">USER</option></select>
+            <input type="range" id="epBodyLvl" min="0" max="100" value="0" title="Body loop sample mix level"><span class="val" id="epBodyLvlV">0</span>
+          </div>
+          <div class="row"><label>Phys / Atk Dec / Body Tone</label>
+            <input type="range" id="epPhysLvl" min="0" max="100" value="100" title="Physical tine/reed layer mix level"><span class="val" id="epPhysLvlV">100</span>
+            <input type="range" id="epAtkDec" min="0" max="100" value="50" title="Attack transient length/decay"><span class="val" id="epAtkDecV">50</span>
+            <input type="range" id="epBodyTone" min="0" max="100" value="50" title="Body sample low-pass brightness"><span class="val" id="epBodyToneV">50</span>
+          </div>
         </div>
       </div>
     </div>
@@ -750,26 +936,48 @@ function unpackNibbles(nibs, nBytes) {
   return out;
 }
 
-// Build 148-byte user_patch_t aligned byte-for-byte with app/stage/stage_user_patches.h
+// Build 168-byte user_patch_t aligned byte-for-byte with app/stage/stage_user_patches.h
 function buildUserPatchBytes() {
-  const b = new Uint8Array(148);
+  const b = new Uint8Array(168);
   const eng = parseInt($('selEng').value, 10);
-  b[0] = 1; b[1] = eng; b[2] = eng === 2 ? 2 : eng === 3 ? 3 : eng === 4 ? 4 : 1; b[3] = 0;
+  b[0] = 1; b[1] = eng; b[2] = eng === 2 ? 2 : (eng === 3 || eng === 5) ? 3 : eng === 4 ? 4 : 1; b[3] = 0;
   const name = ($('patchName').value || 'PATCH').slice(0, 11);
   for (let i = 0; i < name.length; i++) b[4 + i] = name.charCodeAt(i) & 0x7F;
 
-  if (eng === 2) { // organ_params_t at offset 16
+  if (eng === 2) { // organ_params_t(17B) @16 + organ_extra_t(21B) @33
     for (let i = 0; i < 9; i++) b[16 + i] = parseInt($(`db${i}`).value, 10);
     b[25] = +$('orgClick').value; b[26] = $('orgPerc').checked ? 1 : 0; b[27] = $('orgPerc3').checked ? 1 : 0;
     b[28] = 0; b[29] = 1; b[30] = +$('orgDrive').value;
     b[31] = $('orgRotary').checked ? 1 : 0; b[32] = $('orgFast').checked ? 1 : 0;
-  } else if (eng === 4) { // va_params_t at offset 16
+    b[33] = +$('orgCvMode').value; b[34] = +$('orgRotSlow').value; b[35] = +$('orgRotFast').value;
+    b[36] = +$('orgWood').value; b[37] = +$('orgGrit').value; b[38] = +$('orgCab').value; b[39] = +$('orgBody').value;
+    b[40] = +$('orgTape').value; b[41] = +$('orgWidth').value; b[42] = +$('orgHorn').value; b[43] = +$('orgLeak').value;
+    b[44] = +$('orgAmp').value; b[45] = +$('orgOdBass').value; b[46] = +$('orgOdMid').value; b[47] = +$('orgOdTreb').value;
+    b[48] = +$('orgPercVol').value; b[49] = +$('orgGlue').value; b[50] = +$('orgLimit').value; b[51] = +$('orgLesDepth').value;
+    b[52] = +$('orgAir').value;
+    b[53] = 0xA5;
+  } else if (eng === 4) { // va_params_t(18B) @16 + va_extra_t(36B) @34
     b[16] = +$('vaWave').value; b[17] = +$('vaDet').value; b[18] = 50; b[19] = +$('vaSub').value;
     b[20] = +$('vaFtype').value; b[21] = +$('vaCut').value; b[22] = +$('vaRes').value; b[23] = +$('vaFenv').value;
     b[24] = +$('vaAtt').value; b[25] = 35; b[26] = 85; b[27] = +$('vaRel').value;
     b[28] = +$('vaAtt').value; b[29] = 40; b[30] = 60; b[31] = +$('vaRel').value;
     b[32] = +$('vaGlide').value; b[33] = +$('vaPolyMode').value;
-  } else if (eng === 3) { // fm_patch_t at offset 16 (6 ops * 14 B + alg + fb + name + 9 ext B = 106 B)
+    b[34] = +$('vaO2W').value; b[35] = (+$('vaO2S').value) & 0xFF; b[36] = +$('vaO2D').value; b[37] = +$('vaO2L').value;
+    b[38] = +$('vaO3W').value; b[39] = (+$('vaO3S').value) & 0xFF; b[40] = +$('vaO3D').value; b[41] = +$('vaO3L').value;
+    b[42] = +$('vaLfoR').value; b[43] = +$('vaLfoD').value; b[44] = +$('vaPmod').value; b[45] = +$('vaSpr').value;
+    b[46] = +$('vaXmod').value; b[47] = +$('vaDwgs').value; b[48] = +$('vaLfoW').value; b[49] = +$('vaO1L').value;
+    for (let i = 0; i < 4; i++) {
+      b[50 + i*3 + 0] = +$(`vaVpSrc${i}`).value;
+      b[50 + i*3 + 1] = +$(`vaVpDst${i}`).value;
+      b[50 + i*3 + 2] = (+$(`vaVpAmt${i}`).value) & 0xFF;
+    }
+    b[62] = +$('vaFiltDrive').value; b[63] = +$('vaKeyTrack').value;
+    b[64] = (+$('vaFiltEnvBip').value) & 0xFF;
+    b[65] = +$('vaLfoFade').value; b[66] = +$('vaLfo2Rate').value;
+    b[67] = (+$('vaPitchEnvAmt').value) & 0xFF;
+    b[68] = +$('vaAnalogDrift').value;
+    b[69] = 0xA5;
+  } else if (eng === 3) { // fm_patch_t(106B) @16 + fm_extra_t(15B) @122
     for (let op = 0; op < 6; op++) {
       const o = 16 + op * 14;
       const st = fmOpsState[op];
@@ -790,19 +998,35 @@ function buildUserPatchBytes() {
     b[16 + 103] = +$('fmBright').value;
     b[16 + 104] = +$('fmAtk').value;
     b[16 + 105] = +$('fmRel').value;
+    b[122] = +$('fmCutoff').value; b[123] = +$('fmReso').value; b[124] = +$('fmFiltType').value;
+    b[125] = (+$('fmFiltEnv').value) & 0xFF;
+    b[126] = +$('fmFiltDec').value; b[127] = +$('fmKeyTrack').value; b[128] = +$('fmDrive').value;
+    b[129] = +$('fmEnvDec').value; b[130] = +$('fmDetuneAmt').value;
+    b[131] = (+$('fmModRatio').value) & 0xFF;
+    b[132] = +$('fmDacMode').value; b[133] = +$('fmAnalogDrift').value; b[134] = +$('fmPolyMode').value; b[135] = +$('fmGlide').value;
+    b[136] = 0xA5;
+  } else if (eng === 5) { // ep_params_t(8B) @16 + ep_extra_t(14B) @24
+    b[16] = +$('epTine').value; b[17] = +$('epBark').value; b[18] = +$('epDecay').value;
+    b[19] = +$('epTremDepth').value; b[20] = +$('epTremRate').value; b[21] = $('epStereoPan').checked ? 1 : 0;
+    b[22] = +$('epTineRatio').value; b[23] = +$('epThump').value;
+    b[24] = +$('epAmpType').value; b[25] = +$('epTone').value; b[26] = +$('epSymmetry').value;
+    b[27] = +$('epKeyOff').value; b[28] = +$('epTineTone').value; b[29] = +$('epAmpDrive').value;
+    b[30] = +$('epAtkSmp').value; b[31] = +$('epAtkLvl').value; b[32] = +$('epBodySmp').value;
+    b[33] = +$('epBodyLvl').value; b[34] = +$('epPhysLvl').value; b[35] = +$('epAtkDec').value; b[36] = +$('epBodyTone').value;
+    b[37] = 0xA5;
   }
 
-  // stage_fx_params_t (24 bytes at offset 124..147)
-  b[124] = +$('fxChMix').value; b[125] = +$('fxChRate').value; b[126] = +$('fxChDepth').value;
-  b[127] = +$('fxDlMix').value; b[128] = +$('fxDlTime').value; b[129] = +$('fxDlFb').value;
-  b[130] = +$('fxRvMix').value; b[131] = +$('fxRvSize').value; b[132] = +$('fxRvDamp').value;
-  b[133] = +$('fxModType').value; b[134] = +$('fxModDepth').value; b[135] = +$('fxModRate').value; b[136] = +$('fxModFb').value;
+  // stage_fx_params_t (24 bytes at offset 144..167)
+  b[144] = +$('fxChMix').value; b[145] = +$('fxChRate').value; b[146] = +$('fxChDepth').value;
+  b[147] = +$('fxDlMix').value; b[148] = +$('fxDlTime').value; b[149] = +$('fxDlFb').value;
+  b[150] = +$('fxRvMix').value; b[151] = +$('fxRvSize').value; b[152] = +$('fxRvDamp').value;
+  b[153] = +$('fxModType').value; b[154] = +$('fxModDepth').value; b[155] = +$('fxModRate').value; b[156] = +$('fxModFb').value;
   for (let i = 0; i < 4; i++) {
-    b[137 + i] = (+$(`eqG${i}`).value) & 0xFF; // int8 two's complement
-    b[141 + i] = +$(`eqF${i}`).value;
+    b[157 + i] = (+$(`eqG${i}`).value) & 0xFF; // int8 two's complement
+    b[161 + i] = +$(`eqF${i}`).value;
   }
-  b[145] = $('fxLimiter').checked ? 1 : 0;
-  b[146] = $('fxDlPingPong').checked ? 1 : 0;
+  b[165] = $('fxLimiter').checked ? 1 : 0;
+  b[166] = $('fxDlPingPong').checked ? 1 : 0;
   return b;
 }
 
@@ -865,7 +1089,7 @@ function onMidiMsg(ev) {
   } else if (cmd === 0xC1) {
     log(`RX ACK: FM Drum Kit salvo/configurado (flags=${d[4]})`);
   } else if (cmd === 0x92) {
-    const slot = d[4], raw = unpackNibbles(d.slice(5, d.length - 1), 148);
+    const slot = d[4], raw = unpackNibbles(d.slice(5, d.length - 1), 168);
     const nm = String.fromCharCode(...raw.slice(4, 15)).replace(/\0.*/, '') || `USER ${slot+1}`;
     if (slot < 16) { userCache[slot] = { name: nm, bytes: raw }; renderUserGrid(); }
     log(`RX User Patch #${slot+1}: "${nm}" (FX/EQ carregados)`);
