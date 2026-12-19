@@ -146,13 +146,15 @@ def make_looped_sample(pcm, sr, target_n, midi_note, is_brass=False):
     if len(pcm) < ls + target_lp + 64:
         pcm = np.pad(pcm, (0, ls + target_lp + 64 - len(pcm)))
 
-    # Sample-exact fine search (+/- 3 samples around exact harmonic period) for max waveform correlation
-    x_len = max(32, min(target_lp // 2, ls - 32, 160))
+    # Sample-exact fine search (+/- 24 samples around exact harmonic period, was +/- 3: a wider net
+    # finds a cleaner splice point for the inharmonic partials a single-f0 period estimate misses)
+    # for max waveform correlation
+    x_len = max(32, min(target_lp // 2, ls - 32, 320))
     tpl = pcm[ls - x_len:ls]
     t_norm = float(np.sqrt(np.sum(tpl * tpl))) + 1e-12
     best_r, best_le = -2.0, ls + target_lp
-    lo = max(ls + 64, ls + target_lp - 3)
-    hi = min(len(pcm) - 1, ls + target_lp + 4)
+    lo = max(ls + 64, ls + target_lp - 24)
+    hi = min(len(pcm) - 1, ls + target_lp + 25)
     for le in range(lo, hi):
         seg = pcm[le - x_len:le]
         r = float(np.dot(seg, tpl)) / (t_norm * (float(np.sqrt(np.sum(seg * seg))) + 1e-12))
@@ -352,7 +354,10 @@ def build_msb1_2layer(name, zones_all, target_roots, vel_lo_pick, vel_hi_pick, t
             dark = 65500
             flags = 0
         else:
-            t_hl = max(0.35, 3.8 * (0.5 ** ((midi - 36) / 36.0)))
+            # Master Stage: scaled down ~6.3x from the original 3.8s/0.35s floor so a HELD middle-C
+            # note reaches the -84 dB auto-kill point in ~10 s (was ~60 s) -- the old decay rang on
+            # so long it spent nearly all of a held note's life exposed to the loop's imperfections.
+            t_hl = max(0.055, 0.6 * (0.5 ** ((midi - 36) / 36.0)))
             m1 = int(round((0.5 ** (1.0 / (1378.0 * t_hl))) * (1 << 30)))
             m2 = int(round((0.5 ** (1.0 / (1378.0 * t_hl * 1.9))) * (1 << 30)))
             mr1 = int(round((0.01 ** (1.0 / (1378.0 * 0.09))) * (1 << 30)))
