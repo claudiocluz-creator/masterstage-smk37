@@ -330,6 +330,7 @@ void organ_init(organ_state_t *o)
     o->rot_slow_dhz = 7u;      /* Authentic Leslie 122 Chorale Slow = 0.7 Hz (~42 RPM) */
     o->rot_fast_dhz = 65u;     /* Authentic Leslie 122 Tremolo Fast = 6.5 Hz (390 RPM) */
     o->pre_glue     = 15u;     /* WOOD post-cabinet warmth, 250-850 Hz (0..100, 15 = tight/cutting default) */
+    o->grit_amt     = 0u;      /* GRIT guitar-cab cone-breakup crunch, 1.5-4 kHz (0 = off by default) */
     o->cab_tone     = 62u;     /* Additive Woody Cab 750-5500 Hz projection */
     o->cab_body     = 45u;     /* 15-inch woody cabinet body (<285 Hz) */
     o->tape_warm    = 90u;     /* Post-Leslie Tape (0=closed ~2.6 kHz .. 100=wide open) */
@@ -729,6 +730,7 @@ void organ_render_block(organ_state_t *o, int32_t *outL, int32_t *outR, int32_t 
             1.1749f, 1.3804f, 1.6218f, 1.9055f, 2.2387f, 2.6303f
         };
         float ao_amt   = (float)(o->pre_glue > 100u ? 100u : o->pre_glue) * 0.01f;
+        float grit_amt = (float)(o->grit_amt > 100u ? 100u : o->grit_amt) * 0.01f;
         float ao_comp  = 1.0f / (1.0f + 0.504f * ao_amt); /* tracks the WOOD stage's output gain below */
         /* Inverted TAPE: 100 = wide open (bypass), 0 = warm closed roll-off (~2.6 kHz) */
         float tape_amt = (float)(100u - (o->tape_warm > 100u ? 100u : o->tape_warm)) * 0.01f;
@@ -920,6 +922,25 @@ void organ_render_block(organ_state_t *o, int32_t *outL, int32_t *outR, int32_t 
                 o->ao_dc_x_r = h2_raw_r; o->ao_dc_y_r = h2_ac_r;
                 l = (l + (o->ao_lp_l * 0.672f + h2_ac_l * 0.952f) * (12288.0f * ao_amt)) * ao_comp;
                 r = (r + (o->ao_lp_r * 0.672f + h2_ac_r * 0.952f) * (12288.0f * ao_amt)) * ao_comp;
+            }
+
+            /* Stage 4d: GRIT Guitar-Speaker Cone-Breakup Crunch (1.5-4 kHz, odd/3rd-harmonic), stereo --
+             * cubic shaping needs no DC blocker since an odd function of a zero-mean signal has no DC term. */
+            if (grit_amt > 0.0f) {
+                float xnl = l * (1.0f / 12288.0f);
+                float xnr = r * (1.0f / 12288.0f);
+                float gh_l, gh_r, cube_l, cube_r;
+                float grit_comp = 1.0f / (1.0f + 0.18f * grit_amt); /* gentle: edge, not loudness loss */
+                o->grit_hp_lp_l += (xnl - o->grit_hp_lp_l) * 0.192420f; /* 1.5 kHz HPF corner */
+                o->grit_hp_lp_r += (xnr - o->grit_hp_lp_r) * 0.192420f;
+                gh_l = xnl - o->grit_hp_lp_l;
+                gh_r = xnr - o->grit_hp_lp_r;
+                o->grit_lp_l += (gh_l - o->grit_lp_l) * 0.434420f; /* 4 kHz LPF corner, caps the 1.5-4 kHz band */
+                o->grit_lp_r += (gh_r - o->grit_lp_r) * 0.434420f;
+                cube_l = o->grit_lp_l * o->grit_lp_l * o->grit_lp_l;
+                cube_r = o->grit_lp_r * o->grit_lp_r * o->grit_lp_r;
+                l = (l + cube_l * 14.0f * (12288.0f * grit_amt)) * grit_comp; /* gentle crunch, not a distortion */
+                r = (r + cube_r * 14.0f * (12288.0f * grit_amt)) * grit_comp;
             }
 
             /* Stage 4a: Stereo Close-Mic Cabinet/Room Early Reflections (9.3 / 13.7 / 17.9 / 22.1 ms) */

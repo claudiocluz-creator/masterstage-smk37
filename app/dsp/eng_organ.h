@@ -96,6 +96,10 @@ typedef struct {
     float          ao_lp_l, ao_lp_r;        /* 850 Hz LP for clean 250-850 Hz body + H2 */
     float          ao_dc_x_l, ao_dc_x_r;    /* WOOD H2 DC blocker x[n-1] */
     float          ao_dc_y_l, ao_dc_y_r;    /* WOOD H2 DC blocker y[n-1] */
+    /* GRIT guitar-speaker cone-breakup crunch (1.5-4 kHz, odd/3rd-harmonic), stereo, runs right
+     * after WOOD -- cubic shaping needs no DC blocker (an odd function of a zero-mean input has none) */
+    float          grit_hp_lp_l, grit_hp_lp_r; /* 1.5 kHz HPF state */
+    float          grit_lp_l, grit_lp_r;       /* 4 kHz LPF state for the 1.5-4 kHz band */
     float          tape_lp_l;               /* Post-Leslie magnetic tape silky roll-off L */
     float          tape_lp_r;               /* Post-Leslie magnetic tape silky roll-off R */
     float          out_lim;                 /* Transparent stereo envelope peak limiter gain (0..1) */
@@ -116,6 +120,7 @@ typedef struct {
     uint8_t        rot_fast_dhz;            /* Fast horn speed in 0.1 Hz (40..100, default 65 = 6.5 Hz) */
     uint8_t        rot_mod;                 /* Progressive Mod Wheel speed blend 0..127 (0=slow, 127=fast) */
     uint8_t        pre_glue;                /* 0..100 WOOD post-cabinet warmth, 250-850 Hz + H2 ("wood" knob, default 15) */
+    uint8_t        grit_amt;                /* 0..100 GRIT guitar-cab cone-breakup crunch, 1.5-4 kHz odd harmonic (default 0) */
     uint8_t        cab_tone;                /* 0=OFF, 1..100 Additive Cab 400-2500 Hz resonance (default 62) */
     uint8_t        cab_body;                /* 0..100 15-inch woody cabinet body (default 45) */
     uint8_t        tape_warm;               /* 0..100 Post-Leslie Tape silky roll-off (default 25) */

@@ -363,7 +363,7 @@ static void ms_page_cb(void)
              * even though the hardware pot it reads is physically K5)
              * + live 9-Drawbar mini-bargraph always visible at top! */
             static const char *const ORGSUB[5] = {
-                "1/5 DRAW 1-7", "2/5 DB8-9+B3", "3/5 PRE+LESL", "4/5 DRIVE+ROT", "5/5 CHARACTER"
+                "1/5 DRAW 1-7", "2/5 DB8-9+PERC", "3/5 BODY+COLOR", "4/5 LESLIE CORE", "5/5 AMP+DRIVE"
             };
             const organ_params_t *p = &mix->slot[0].u.organ.p;
             int sub = (ms_ui.para_sub >= 0 && ms_ui.para_sub < 5) ? ms_ui.para_sub : 0;
