@@ -18,7 +18,7 @@
 
 #define CHECK(cond, msg) do { if (!(cond)) { fprintf(stderr, "FAIL: %s\n", msg); return 1; } printf("  ok   %s\n", msg); } while (0)
 
-static uint8_t last_tx[320];
+static uint8_t last_tx[344];
 static uint32_t last_tx_len;
 static int up_saves, sl_saves, drm_saves;
 
@@ -113,7 +113,7 @@ int main(void)
 
     /* 2. 16 Editable User Patches size & capture/apply (with 4 FX + 4-Band EQ + Limiter) */
     CHECK(sizeof(stage_fx_params_t) == 24u, "stage_fx_params_t is packed 24 bytes exact");
-    CHECK(sizeof(user_patch_t) == 148u, "user_patch_t is 148 bytes exact (aligned with Web MIDI editor)");
+    CHECK(sizeof(user_patch_t) == 168u, "user_patch_t is 168 bytes exact (aligned with Web MIDI editor)");
     CHECK(sizeof(stage_user_patches_t) <= 3840u, "16 User Patches store fits inside PLAT_STORE_MAX (3840 B)");
     stage_mix_set_slot(&mix, 0, ENG_VA, 3, 0);
     mix.slot[0].u.va.p.cutoff = 88;
@@ -230,13 +230,13 @@ int main(void)
         last_tx_len = 0;
         CHECK(stage_sysex_handle(get_u, 4, &mix, &fx, &drum, &up, &sl, 1, mock_syx_send, mock_save_up, mock_save_sl, mock_save_drm) == 1 &&
               last_tx[3] == 0x92u && last_tx_len == 6u + 2u * (uint32_t)sizeof(user_patch_t),
-              "SysEx PATCH_GET_USER dumps nibble-packed 148-byte User Patch (with FX & EQ)");
+              "SysEx PATCH_GET_USER dumps nibble-packed User Patch (with FX & EQ)");
 
         /* Round-trip that dump into User Patch slot 9 via PATCH_SAVE_USER */
         last_tx[3] = SYX_CMD_PATCH_SAVE_USER;
         last_tx[4] = 9u;
         CHECK(stage_sysex_handle(last_tx + 1, last_tx_len - 2, &mix, &fx, &drum, &up, &sl, 1, mock_syx_send, mock_save_up, mock_save_sl, mock_save_drm) == 1 &&
-              up_saves == 1 && up.p[9].used == 1 && up.p[9].body.va.cutoff == 88 && up.p[9].fx.eq_gain[0] == 6,
+              up_saves == 1 && up.p[9].used == 1 && up.p[9].body.va.p.cutoff == 88 && up.p[9].fx.eq_gain[0] == 6,
               "SysEx PATCH_SAVE_USER round-trips VA + FX + 4-Band EQ to FL_DATA");
 
         /* DX7 155-byte unpacked VCED voice load -> User Patch slot 2 */

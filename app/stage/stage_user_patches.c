@@ -27,28 +27,59 @@ void user_patch_capture_slot(const stage_mix_t *mix, const stage_fx_t *fx, int s
     dst->used = 1u;
     dst->eng  = (uint8_t)s->eng;
     if (s->eng == ENG_FM) {
+        const fm_state_t *fm = &s->u.fm;
         dst->cat = CAT_FM_EP;
-        dst->body.fm = s->u.fm.patch;
+        dst->body.fm.patch = fm->patch;
+        dst->body.fm.x.cutoff = fm->cutoff;         dst->body.fm.x.reso = fm->reso;
+        dst->body.fm.x.filt_type = fm->filt_type;   dst->body.fm.x.filt_env = fm->filt_env;
+        dst->body.fm.x.filt_dec = fm->filt_dec;     dst->body.fm.x.key_track = fm->key_track;
+        dst->body.fm.x.drive = fm->drive;           dst->body.fm.x.env_dec = fm->env_dec;
+        dst->body.fm.x.detune_amt = fm->detune_amt; dst->body.fm.x.mod_ratio = fm->mod_ratio;
+        dst->body.fm.x.dac_mode = fm->dac_mode;     dst->body.fm.x.analog_drift = fm->analog_drift;
+        dst->body.fm.x.poly_mode = fm->poly_mode;   dst->body.fm.x.glide = fm->glide;
+        dst->body.fm.x.valid = PATCH_EXTRA_VALID;
     } else if (s->eng == ENG_VA) {
-        uint8_t *ex = dst->body.raw + 20u;
+        const va_state_t *va = &s->u.va;
         dst->cat = CAT_VA_SYNTH;
-        dst->body.va = s->u.va.p;
-        ex[0]  = s->u.va.osc2.wave;  ex[1] = (uint8_t)s->u.va.osc2.semi;
-        ex[2]  = s->u.va.osc2.detune;ex[3] = s->u.va.osc2.level;
-        ex[4]  = s->u.va.osc3.wave;  ex[5] = (uint8_t)s->u.va.osc3.semi;
-        ex[6]  = s->u.va.osc3.detune;ex[7] = s->u.va.osc3.level;
-        ex[8]  = s->u.va.lfo_rate;   ex[9] = s->u.va.lfo_depth;
-        ex[10] = s->u.va.poly_mod;   ex[11] = s->u.va.stereo_spread;
-        ex[12] = s->u.va.osc_xmod;   ex[13] = s->u.va.dwgs_idx;
-        ex[14] = s->u.va.lfo_wave;   ex[15] = s->u.va.osc1_level;
-        ex[16] = (uint8_t)s->u.va.vpatch[2].amt;
-        ex[17] = 0x5Au; /* VA extended params present */
+        dst->body.va.p = va->p;
+        dst->body.va.x.osc2 = va->osc2;             dst->body.va.x.osc3 = va->osc3;
+        dst->body.va.x.lfo_rate = va->lfo_rate;     dst->body.va.x.lfo_depth = va->lfo_depth;
+        dst->body.va.x.poly_mod = va->poly_mod;     dst->body.va.x.stereo_spread = va->stereo_spread;
+        dst->body.va.x.osc_xmod = va->osc_xmod;     dst->body.va.x.dwgs_idx = va->dwgs_idx;
+        dst->body.va.x.lfo_wave = va->lfo_wave;     dst->body.va.x.osc1_level = va->osc1_level;
+        memcpy(dst->body.va.x.vpatch, va->vpatch, sizeof(dst->body.va.x.vpatch));
+        dst->body.va.x.filt_drive = va->filt_drive; dst->body.va.x.key_track = va->key_track;
+        dst->body.va.x.filt_env_bip = va->filt_env_bip;
+        dst->body.va.x.lfo_fade_time = va->lfo_fade_time; dst->body.va.x.lfo2_rate = va->lfo2_rate;
+        dst->body.va.x.pitch_env_amt = va->pitch_env_amt; dst->body.va.x.analog_drift = va->analog_drift;
+        dst->body.va.x.valid = PATCH_EXTRA_VALID;
     } else if (s->eng == ENG_ORGAN) {
+        const organ_state_t *og = &s->u.organ;
         dst->cat = CAT_ORGAN;
-        dst->body.organ = s->u.organ.p;
+        dst->body.organ.p = og->p;
+        dst->body.organ.x.cv_mode = og->cv_mode;         dst->body.organ.x.rot_slow_dhz = og->rot_slow_dhz;
+        dst->body.organ.x.rot_fast_dhz = og->rot_fast_dhz; dst->body.organ.x.pre_glue = og->pre_glue;
+        dst->body.organ.x.grit_amt = og->grit_amt;       dst->body.organ.x.cab_tone = og->cab_tone;
+        dst->body.organ.x.cab_body = og->cab_body;       dst->body.organ.x.tape_warm = og->tape_warm;
+        dst->body.organ.x.rot_width = og->rot_width;     dst->body.organ.x.horn_bal = og->horn_bal;
+        dst->body.organ.x.xt_leak = og->xt_leak;         dst->body.organ.x.od_type = og->od_type;
+        dst->body.organ.x.od_bass = og->od_bass;         dst->body.organ.x.od_mid = og->od_mid;
+        dst->body.organ.x.od_treb = og->od_treb;         dst->body.organ.x.perc_vol = og->perc_vol;
+        dst->body.organ.x.glue_amt = og->glue_amt;       dst->body.organ.x.lim_amt = og->lim_amt;
+        dst->body.organ.x.leslie_depth = og->leslie_depth; dst->body.organ.x.air_amt = og->air_amt;
+        dst->body.organ.x.valid = PATCH_EXTRA_VALID;
     } else if (s->eng == ENG_EP) {
+        const ep_state_t *ep = &s->u.ep;
         dst->cat = CAT_FM_EP;
-        memcpy(dst->body.raw, &s->u.ep.p, sizeof(ep_params_t));
+        dst->body.ep.p = ep->p;
+        dst->body.ep.x.amp_type = ep->amp_type;   dst->body.ep.x.tone = ep->tone;
+        dst->body.ep.x.symmetry = ep->symmetry;   dst->body.ep.x.key_off = ep->key_off;
+        dst->body.ep.x.tine_tone = ep->tine_tone; dst->body.ep.x.amp_drive = ep->amp_drive;
+        dst->body.ep.x.atk_smp = ep->atk_smp;     dst->body.ep.x.atk_lvl = ep->atk_lvl;
+        dst->body.ep.x.body_smp = ep->body_smp;   dst->body.ep.x.body_lvl = ep->body_lvl;
+        dst->body.ep.x.phys_lvl = ep->phys_lvl;   dst->body.ep.x.atk_dec = ep->atk_dec;
+        dst->body.ep.x.body_tone = ep->body_tone;
+        dst->body.ep.x.valid = PATCH_EXTRA_VALID;
     } else {
         dst->cat = CAT_PIANO;
     }
@@ -72,25 +103,63 @@ void user_patch_apply_slot(stage_mix_t *mix, stage_fx_t *fx, int slot_idx, const
     stage_mix_set_slot(mix, slot_idx, (stage_eng_t)src->eng, 0, patch_remain);
     s = &mix->slot[slot_idx];
     if (src->eng == ENG_FM) {
-        s->u.fm.patch = src->body.fm;
+        fm_state_t *fm = &s->u.fm;
+        fm->patch = src->body.fm.patch;
+        if (src->body.fm.x.valid == PATCH_EXTRA_VALID) {
+            const fm_extra_t *x = &src->body.fm.x;
+            fm->cutoff = x->cutoff;         fm->reso = x->reso;
+            fm->filt_type = x->filt_type;   fm->filt_env = x->filt_env;
+            fm->filt_dec = x->filt_dec;     fm->key_track = x->key_track;
+            fm->drive = x->drive;           fm->env_dec = x->env_dec;
+            fm->detune_amt = x->detune_amt; fm->mod_ratio = x->mod_ratio;
+            fm->dac_mode = x->dac_mode;     fm->analog_drift = x->analog_drift;
+            fm->poly_mode = x->poly_mode;   fm->glide = x->glide;
+        }
     } else if (src->eng == ENG_VA) {
-        const uint8_t *ex = src->body.raw + 20u;
-        s->u.va.p = src->body.va;
-        if (ex[17] == 0x5Au) {
-            s->u.va.osc2.wave   = ex[0]; s->u.va.osc2.semi   = (int8_t)ex[1];
-            s->u.va.osc2.detune = ex[2]; s->u.va.osc2.level  = ex[3];
-            s->u.va.osc3.wave   = ex[4]; s->u.va.osc3.semi   = (int8_t)ex[5];
-            s->u.va.osc3.detune = ex[6]; s->u.va.osc3.level  = ex[7];
-            s->u.va.lfo_rate      = ex[8];  s->u.va.lfo_depth     = ex[9];
-            s->u.va.poly_mod      = ex[10]; s->u.va.stereo_spread = ex[11];
-            s->u.va.osc_xmod      = ex[12]; s->u.va.dwgs_idx      = ex[13];
-            s->u.va.lfo_wave      = ex[14]; s->u.va.osc1_level    = ex[15];
-            s->u.va.vpatch[2].amt = (int8_t)ex[16];
+        va_state_t *va = &s->u.va;
+        va->p = src->body.va.p;
+        if (src->body.va.x.valid == PATCH_EXTRA_VALID) {
+            const va_extra_t *x = &src->body.va.x;
+            va->osc2 = x->osc2;             va->osc3 = x->osc3;
+            va->lfo_rate = x->lfo_rate;     va->lfo_depth = x->lfo_depth;
+            va->poly_mod = x->poly_mod;     va->stereo_spread = x->stereo_spread;
+            va->osc_xmod = x->osc_xmod;     va->dwgs_idx = x->dwgs_idx;
+            va->lfo_wave = x->lfo_wave;     va->osc1_level = x->osc1_level;
+            memcpy(va->vpatch, x->vpatch, sizeof(va->vpatch));
+            va->filt_drive = x->filt_drive; va->key_track = x->key_track;
+            va->filt_env_bip = x->filt_env_bip;
+            va->lfo_fade_time = x->lfo_fade_time; va->lfo2_rate = x->lfo2_rate;
+            va->pitch_env_amt = x->pitch_env_amt; va->analog_drift = x->analog_drift;
         }
     } else if (src->eng == ENG_ORGAN) {
-        s->u.organ.p = src->body.organ;
+        organ_state_t *og = &s->u.organ;
+        og->p = src->body.organ.p;
+        if (src->body.organ.x.valid == PATCH_EXTRA_VALID) {
+            const organ_extra_t *x = &src->body.organ.x;
+            og->cv_mode = x->cv_mode;             og->rot_slow_dhz = x->rot_slow_dhz;
+            og->rot_fast_dhz = x->rot_fast_dhz;   og->pre_glue = x->pre_glue;
+            og->grit_amt = x->grit_amt;           og->cab_tone = x->cab_tone;
+            og->cab_body = x->cab_body;           og->tape_warm = x->tape_warm;
+            og->rot_width = x->rot_width;         og->horn_bal = x->horn_bal;
+            og->xt_leak = x->xt_leak;             og->od_type = x->od_type;
+            og->od_bass = x->od_bass;             og->od_mid = x->od_mid;
+            og->od_treb = x->od_treb;             og->perc_vol = x->perc_vol;
+            og->glue_amt = x->glue_amt;           og->lim_amt = x->lim_amt;
+            og->leslie_depth = x->leslie_depth;   og->air_amt = x->air_amt;
+        }
     } else if (src->eng == ENG_EP) {
-        memcpy(&s->u.ep.p, src->body.raw, sizeof(ep_params_t));
+        ep_state_t *ep = &s->u.ep;
+        ep->p = src->body.ep.p;
+        if (src->body.ep.x.valid == PATCH_EXTRA_VALID) {
+            const ep_extra_t *x = &src->body.ep.x;
+            ep->amp_type = x->amp_type;     ep->tone = x->tone;
+            ep->symmetry = x->symmetry;     ep->key_off = x->key_off;
+            ep->tine_tone = x->tine_tone;   ep->amp_drive = x->amp_drive;
+            ep->atk_smp = x->atk_smp;       ep->atk_lvl = x->atk_lvl;
+            ep->body_smp = x->body_smp;     ep->body_lvl = x->body_lvl;
+            ep->phys_lvl = x->phys_lvl;     ep->atk_dec = x->atk_dec;
+            ep->body_tone = x->body_tone;
+        }
     }
     if (fx)
         stage_fx_set_params(fx, &src->fx);
@@ -121,7 +190,7 @@ int stage_sysex_handle(const uint8_t *p, uint32_t n,
                        int sd_ready, sysex_send_cb send_fn,
                        store_save_cb save_up_fn, store_save_cb save_sl_fn, store_save_cb save_drum_fn)
 {
-    uint8_t resp[320];
+    uint8_t resp[344];   /* GET_USER's 6 + 2*sizeof(user_patch_t) nibble-packed reply is the largest: 342 B */
     uint8_t cmd;
 
     if (!p || n < 3u || !mix || !up || !sl)
