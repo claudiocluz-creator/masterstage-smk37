@@ -455,7 +455,9 @@ static void ms_page_cb(void)
                     cv_text(128, 68, &FONT_T, "TRM", MS_DIM); ms_bar_h(154, 71, 74, 5, ep->p.trem_depth, MS_MINT);
                 }
             } else {
-                ms_draw_topbar("SAMPLER", MS_MINT, "1/1 MULTI-SMP",
+                static const char *const SMPSUB[2] = {"1/2 MULTI-SMP", "2/2 CUTOFF ENV"};
+                int sub = (ms_ui.para_sub >= 0 && ms_ui.para_sub < 2) ? ms_ui.para_sub : 0;
+                ms_draw_topbar("SAMPLER", MS_MINT, SMPSUB[sub],
                                ms_ui.bpm, ms_ui.beat_pulse, ms_ui.toast0, ms_ui.toast1);
                 cv_rect(6, 31, 112, 56, MS_CARD);
                 cv_text(12, 36, &FONT_T, ms_ui.sd_ok ? "SD FAT32" : "FLASH / RAM", ms_ui.sd_ok ? MS_GREEN : MS_CYAN);
@@ -464,9 +466,15 @@ static void ms_page_cb(void)
                 itoa_s(ms_ui.voices, num);
                 cv_text(58, 74, &FONT_T, num, MS_MINT);
                 cv_rect(122, 31, 112, 56, MS_CARD);
-                cv_text(128, 36, &FONT_T, "BRT", MS_DIM); ms_bar_h(154, 39, 74, 5, ms_ui.piano_brill, MS_CYAN);
-                cv_text(128, 52, &FONT_T, "PAD", MS_DIM); ms_bar_h(154, 55, 74, 5, ms_ui.piano_pad, MS_PURPLE);
-                cv_text(128, 68, &FONT_T, "RES", MS_DIM); ms_bar_h(154, 71, 74, 5, ms_ui.piano_reso, MS_ORANGE);
+                if (sub == 1) {
+                    cv_text(128, 40, &FONT_T, "A FILTER THAT", MS_DIM);
+                    cv_text(128, 56, &FONT_T, "CLOSES OVER", MS_DIM);
+                    cv_text(128, 72, &FONT_T, "TIME, PER NOTE", MS_DIM);
+                } else {
+                    cv_text(128, 36, &FONT_T, "BRT", MS_DIM); ms_bar_h(154, 39, 74, 5, ms_ui.piano_brill, MS_CYAN);
+                    cv_text(128, 52, &FONT_T, "PAD", MS_DIM); ms_bar_h(154, 55, 74, 5, ms_ui.piano_pad, MS_PURPLE);
+                    cv_text(128, 68, &FONT_T, "RES", MS_DIM); ms_bar_h(154, 71, 74, 5, ms_ui.piano_reso, MS_ORANGE);
+                }
             }
             /* Top Row: K1..K4 cards (y = 92..162) */
             for (i = 0; i < 4; i++) {

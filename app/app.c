@@ -293,6 +293,9 @@ static uint8_t stage_fx_sub;             /* 0..6: Mix, Rotary, Chorus, Delay, Re
 static uint8_t stage_para_sub;           /* 0..6: engine parameter subpages */
 static uint16_t stage_smp_att_ms;        /* Multi-Sampler live Attack (0..1200 ms) */
 static uint16_t stage_smp_rel_ms = 250u; /* Multi-Sampler live Release (0..2500 ms) */
+static uint8_t stage_cf_on;              /* Multi-Sampler dynamic cutoff envelope: off by default */
+static uint16_t stage_cf_start_ms = 400u;  /* ms held before the cutoff starts closing (0..6000) */
+static uint16_t stage_cf_time_ms = 1500u;  /* ms the close itself takes, start to fully shut (50..8000) */
 static uint8_t stage_split_learn;        /* 1 while SCALE held: next key sets split_note */
 static uint8_t stage_split_set;          /* 1 if a key set split_note during this SCALE hold */
 static uint8_t stage_sys_sub;            /* 0 = System, 1 = Tuning, 2 = Shortcuts Help */
@@ -1477,14 +1480,21 @@ static void knobs_of(int page, knob_t *k)
                 if (mr > 0) { k[3].value[0] = '+'; itoa_s(mr, k[3].value + 1); } else itoa_s(mr, k[3].value);
                 k[3].amt = (float)(mr + 2) / 6.0f;
             }
-        } else {
-            /* 1/1 MULTI-SAMPLER: K1..K4 = TONE, BRILL, ATTACK, RELEASE */
+        } else if (stage_para_sub == 0u) {
+            /* 1/2 MULTI-SAMPLER: K1..K4 = TONE, BRILL, ATTACK, RELEASE */
             k[0].label = "tone";   cat_s(k[0].value, TONE_TITLE[set.tone]);   k[0].n = 4; k[0].cur = set.tone;
             k[1].label = "brill";  pct_text(k[1].value, set.brill);           k[1].amt = set.brill / 100.0f;
             k[2].label = "attack"; itoa_s((int)stage_smp_att_ms, k[2].value); cat_s(k[2].value, "m");
             k[2].amt = stage_smp_att_ms / 1200.0f;
             k[3].label = "releas"; itoa_s((int)stage_smp_rel_ms, k[3].value); cat_s(k[3].value, "m");
             k[3].amt = stage_smp_rel_ms / 2500.0f;
+        } else {
+            /* 2/2 CUTOFF ENV: K1 = ON/OFF, K2 = start time, K3 = close time */
+            k[0].label = "cf.on"; cat_s(k[0].value, stage_cf_on ? "ON" : "OFF"); k[0].n = 2; k[0].cur = stage_cf_on;
+            k[1].label = "cf.at"; itoa_s((int)stage_cf_start_ms, k[1].value); cat_s(k[1].value, "m");
+            k[1].amt = stage_cf_start_ms / 6000.0f;
+            k[2].label = "cf.tm"; itoa_s((int)stage_cf_time_ms, k[2].value); cat_s(k[2].value, "m");
+            k[2].amt = stage_cf_time_ms / 8000.0f;
         }
     } else if (page == PG_FX) {
         if (stage_fx_sub == 1u) {
@@ -1791,7 +1801,7 @@ static void knob_turn(int page, int i, int d)
                 else if (i == 2) p->op[1].level = (uint8_t)clamp((int)p->op[1].level + d * 2, 0, 99);
                 else if (i == 3) fs->mod_ratio = (int8_t)clamp((int)fs->mod_ratio + d, -2, 4);
             }
-        } else {
+        } else if (stage_para_sub == 0u) {
             if (i == 0) set.tone = (uint8_t)clamp((int)set.tone + d, 0, 3);
             else if (i == 1) set.brill = (uint8_t)clamp((int)set.brill + d * 3, 0, 100);
             else if (i == 2) {
@@ -1802,6 +1812,17 @@ static void knob_turn(int page, int i, int d)
                 erk_set_sampler_env((int)stage_smp_att_ms, (int)stage_smp_rel_ms);
             }
             changed();
+        } else {
+            if (i == 0) {
+                stage_cf_on = (uint8_t)clamp((int)stage_cf_on + d, 0, 1);
+                erk_set_cutoff_env(stage_cf_on, (int)stage_cf_start_ms, (int)stage_cf_time_ms);
+            } else if (i == 1) {
+                stage_cf_start_ms = (uint16_t)clamp((int)stage_cf_start_ms + d * 50, 0, 6000);
+                erk_set_cutoff_env(stage_cf_on, (int)stage_cf_start_ms, (int)stage_cf_time_ms);
+            } else if (i == 2) {
+                stage_cf_time_ms = (uint16_t)clamp((int)stage_cf_time_ms + d * 50, 50, 8000);
+                erk_set_cutoff_env(stage_cf_on, (int)stage_cf_start_ms, (int)stage_cf_time_ms);
+            }
         }
         ui.active = i; ui.active_at = plat_ms(); ui.strip_q = -1; ui.full = 1;
         return;
@@ -2583,13 +2604,16 @@ static void cc_controls(uint32_t now)
             ui.full = 1;
             continue;
         }
-        /* Option 3: On Multi-Sampler PARA screen, K6/K7/K8 directly edit Pad Level, Pad Bright, Vel Curve (K5 = MASTER) */
+        /* Option 3: On Multi-Sampler PARA screen 1/2, K6/K7/K8 directly edit Pad Level, Pad Bright, Vel Curve
+         * (K5 = MASTER); on 2/2, K6/K7 are spare (the cutoff env's 3 controls already fit on K1-K3) */
         if (ui.page == PG_PARA && stage_pad_mode != 1u && stage_mix.slot[0].eng == ENG_SAMPLER) {
             int d = (int)e;
-            if (i == 0) set.layer = (uint8_t)clamp((int)set.layer + d * 5, 0, 100);
-            else if (i == 1) set.lay_tone = (uint8_t)clamp((int)set.lay_tone + d * 4, 0, 100);
-            else if (i == 2) set.curve = (uint8_t)clamp((int)set.curve + d, 0, 3);
-            changed();
+            if (stage_para_sub == 0u) {
+                if (i == 0) set.layer = (uint8_t)clamp((int)set.layer + d * 5, 0, 100);
+                else if (i == 1) set.lay_tone = (uint8_t)clamp((int)set.lay_tone + d * 4, 0, 100);
+                else if (i == 2) set.curve = (uint8_t)clamp((int)set.curve + d, 0, 3);
+                changed();
+            }
             ui.active = 4 + i;
             ui.full = 1;
             continue;
@@ -2715,7 +2739,7 @@ static void input(void)
                            (stage_mix.slot[0].eng == ENG_ORGAN) ? 5u :
                            (stage_mix.slot[0].eng == ENG_FM) ? 4u :
                            (stage_mix.slot[0].eng == ENG_VA) ? 4u :
-                           (stage_mix.slot[0].eng == ENG_EP) ? 3u : 1u;
+                           (stage_mix.slot[0].eng == ENG_EP) ? 3u : 2u;
             stage_para_sub = (uint8_t)((stage_para_sub + 1u) % nsub);
             ui.full = 1;
         } else {
@@ -3381,9 +3405,12 @@ static void draw_page(void)
             for (j = 0; j < 4; j++) {
                 k2[j].label = 0; k2[j].value[0] = 0; k2[j].amt = -1.0f; k2[j].n = 0; k2[j].cur = 0;
             }
-            k2[0].label = "pad lv"; pct_text(k2[0].value, set.layer);    k2[0].amt = set.layer / 100.0f;
-            k2[1].label = "pad br"; pct_text(k2[1].value, set.lay_tone); k2[1].amt = set.lay_tone / 100.0f;
-            k2[2].label = "vel cr"; cat_s(k2[2].value, CURV_N[set.curve & 3u]); k2[2].n = 4; k2[2].cur = (int)(set.curve & 3u);
+            if (stage_para_sub == 0u) {
+                k2[0].label = "pad lv"; pct_text(k2[0].value, set.layer);    k2[0].amt = set.layer / 100.0f;
+                k2[1].label = "pad br"; pct_text(k2[1].value, set.lay_tone); k2[1].amt = set.lay_tone / 100.0f;
+                k2[2].label = "vel cr"; cat_s(k2[2].value, CURV_N[set.curve & 3u]); k2[2].n = 4; k2[2].cur = (int)(set.curve & 3u);
+            }
+            /* K7 (k2[2]) spare on 2/2: the cutoff env's 3 controls (cf.on/cf.at/cf.tm) already fit on K1-K3 */
             k2[3].label = "master";
             pct_text(k2[3].value, mpct);
             k2[3].amt = mpct / 100.0f;

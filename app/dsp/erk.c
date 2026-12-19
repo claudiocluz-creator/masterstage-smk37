@@ -26,6 +26,7 @@
 #define XF_LEN_PIANO 620        /* piano's additive crystal layer fades out over ~450 ms instead (finishes
                                  * ~0.67 s in) -- the brief, sharp attack-only burst was dropping to the
                                  * bare body layer abruptly; a slower fade reads as a natural decay instead */
+#define CF_FLOOR_A 2200         /* closing cutoff: how dark a fully-closed note gets (16384 = wide open) */
 #define HY_A 250                /* hybrid: the sampled attack hands over to the partials from ~0.18 s ... */
 #define HY_MID 345              /* ... (the partials were measured at 0.25 s: their decay runs from here) ... */
 #define HY_B 415                /* ... to ~0.30 s (equal power) */
@@ -53,6 +54,7 @@ typedef struct {
     int nst;
     uint32_t inc;
     int32_t y, a, a_floor;      /* filter state; coefficient Q22 (Q14 << 8) */
+    int32_t y2, a2;             /* 2nd stage, in series: the user-controllable closing cutoff (erk_set_cutoff_env) */
     uint32_t dark;
     uint32_t env, m, m2, mr1, mr2;
     uint32_t blocks, rblocks, knee;
@@ -72,6 +74,8 @@ typedef struct {
 static const erk_bank *bk;
 static const ms_bank *mbk;
 static int32_t smp_att_ms, smp_rel_ms;
+static uint8_t cf_on;
+static int32_t cf_start_blk, cf_time_blk;   /* erk_set_cutoff_env: ms converted to blocks once, not per-sample */
 static erk_cfg cfg;
 static voice vc[ERK_NV];
 static int sus, soft, sost;
@@ -287,15 +291,18 @@ static __attribute__((noinline)) void voice_out(voice *v, const int32_t *buf, in
 {
     int i;
     int32_t y = v->y, a = v->a >> 8, gl = v->gl, gr = v->gr;
+    int32_t y2 = v->y2, a2 = v->a2 >> 8;
     for (i = 0; i < ERK_BLOCK; i++) {
         int32_t x = sat16(buf[i]);
         y += (a * (x - y)) >> 14;
+        y2 += (a2 * (y - y2)) >> 14;      /* 2nd stage, in series: off (a2=16384) tracks y exactly, no cost */
         gl += dgl;
         gr += dgr;
-        L[i] += (y * (gl >> 15)) >> MIXSH;
-        R[i] += (y * (gr >> 15)) >> MIXSH;
+        L[i] += (y2 * (gl >> 15)) >> MIXSH;
+        R[i] += (y2 * (gr >> 15)) >> MIXSH;
     }
     v->y = y;
+    v->y2 = y2;
     v->gl = gl;
     v->gr = gr;
 }
@@ -354,7 +361,7 @@ static void noise(int key, uint32_t lvl)
     v->m = v->m2 = 1u << 30;
     v->knee = 0xffffffffu;
     v->amp = (int32_t)lvl;
-    v->a = v->a_floor = 16384 << 8;
+    v->a = v->a_floor = v->a2 = 16384 << 8;
     v->dark = 65535;
     pan_of(key, &v->pl, &v->pr);
     v->gl = gain_of(v) * v->pl;
@@ -550,6 +557,7 @@ void erk_note_on(int key, int vel)
     a = a > k->a_floor ? a : k->a_floor;
     v->a = a << 8;
     v->a_floor = (k->a_floor < a ? k->a_floor : a) << 8;
+    v->a2 = 16384 << 8;
     v->dark = k->dark;
     if (mbk) {
         int pk = clampi(raw_midi - ERK_KEY0, 0, ERK_KEYS - 1);
@@ -928,6 +936,13 @@ void erk_set_sampler_env(int att_ms, int rel_ms)
     smp_rel_ms = clampi(rel_ms, 0, 4000);
 }
 
+void erk_set_cutoff_env(int on, int start_ms, int time_ms)
+{
+    cf_on = (uint8_t)(on ? 1 : 0);
+    cf_start_blk = (int32_t)((float)clampi(start_ms, 0, 6000) * ((float)ERK_FS / (float)ERK_BLOCK) * 0.001f);
+    cf_time_blk = (int32_t)((float)clampi(time_ms, 0, 8000) * ((float)ERK_FS / (float)ERK_BLOCK) * 0.001f);
+}
+
 void erk_init_ms(const ms_bank *mb, const erk_cfg *c)
 {
     erk_init(mb && !mb->is_msb1 ? &mb->legacy : 0, c);
@@ -1011,6 +1026,17 @@ static void voice_block(voice *v, int32_t *L, int32_t *R)
         v->m = v->mr2;
     if (v->blocks > DARK_FROM)
         v->a = v->a_floor + muls(v->a - v->a_floor, (int32_t)v->dark, 16);
+    if (cf_on && v->state != V_NOISE) {               /* user-controlled closing cutoff, linear over cf_time_blk */
+        int32_t kk = (int32_t)v->blocks - cf_start_blk;
+        int32_t a2tgt;
+        if (kk <= 0)
+            a2tgt = 16384;
+        else if (cf_time_blk <= 0 || kk >= cf_time_blk)
+            a2tgt = CF_FLOOR_A;
+        else
+            a2tgt = 16384 - (((16384 - CF_FLOOR_A) * kk) / cf_time_blk);
+        v->a2 = a2tgt << 8;
+    }
     v->env = env;
     if (cfg.mode == ERK_SAMPLED && v->nst == 2 && v->blocks >= XF_AT) {   /* layer handover */
         int32_t xf_len = (mbk && mbk->kind == MS_KIND_PIANO) ? XF_LEN_PIANO : XF_LEN;
