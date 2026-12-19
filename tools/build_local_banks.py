@@ -419,12 +419,12 @@ def main():
 
     with zipfile.ZipFile(os.path.join(dl, 'NORD_PIANO_5.zip')) as z:
         z_np5 = parse_sf2_zones(z.read('NORD PIANO 5.sf2'))
-    b_np5 = build_msb1_2layer('NORD PIANO 5', z_np5, [33, 45, 54, 62, 70, 79, 91], 48, 112, 82 * 1024, is_brass=False)
+    b_np5 = build_msb1_2layer('NORD PIANO 5', z_np5, [33, 45, 54, 62, 70, 79, 91], 48, 112, 170 * 1024, is_brass=False)
     write_c_header(os.path.join(out_dir, 'nord_piano5_bank.h'), 'LOCAL_NORD_P5', b_np5)
 
     with zipfile.ZipFile(os.path.join(dl, 'Nord_Stage_2_Grand_piano_1.zip')) as z:
         z_ng1 = parse_sf2_zones(z.read('Grand 1 Piano Nord Stage 2.sf2'))
-    b_ng1 = build_msb1_2layer('NORD GRAND 1', z_ng1, [33, 45, 54, 62, 70, 79, 91], 50, 110, 82 * 1024, is_brass=False)
+    b_ng1 = build_msb1_2layer('NORD GRAND 1', z_ng1, [33, 45, 54, 62, 70, 79, 91], 50, 110, 170 * 1024, is_brass=False)
     write_c_header(os.path.join(out_dir, 'nord_grand1_bank.h'), 'LOCAL_NORD_G1', b_ng1)
 
     z_met = parse_sf2_zones(open(os.path.join(dl, 'Bulldog Metaleira.sf2'), 'rb').read())
