@@ -1,6 +1,8 @@
 /* Standalone host harness: render single isolated drawbars (dry, no Leslie/drive/cab/tape/AO-28)
- * from eng_organ.c, for direct A/B comparison against real VB3 1.4 isolated-drawbar captures.
- * Not part of the firmware build; throwaway dev tool for the 2026-12-18 harmonic study. */
+ * from eng_organ.c, for direct A/B comparison against real Hammond/clonewheel reference captures.
+ * Not part of the firmware build or run_tests.sh; a manual dev tool for tonewheel harmonic work.
+ *   gcc -O2 -I app/dsp -o organ_drawbar_render app/tests/organ_drawbar_render.c app/dsp/eng_organ.c -lm
+ *   ./organ_drawbar_render OUT_DIR   (writes c3_1..c3_4.wav, c4_1..c4_4.wav: drawbars 1-4 at two notes) */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
