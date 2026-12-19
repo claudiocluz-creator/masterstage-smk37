@@ -1355,22 +1355,19 @@ static void knobs_of(int page, knob_t *k)
                 }
                 k[3].amt = (float)(rf - 40) / 60.0f;
             } else {
-                /* 5/5 AMP+DRIVE: K1..K4 = DRIVE, AMP (122/JCM900), OD BAS, OD MID */
-                int ob = (int)og->od_bass - 5, om = (int)og->od_mid - 5;
-                k[0].label = "drive";
-                if (p->drive == 0) cat_s(k[0].value, "OFF"); else itoa_s((int)p->drive, k[0].value);
-                k[0].amt = p->drive / 100.0f;
-                k[1].label = "amp";
-                cat_s(k[1].value, og->od_type ? "MAJOR" : "122");
-                k[1].n = 2; k[1].cur = og->od_type ? 1 : 0;
-                k[2].label = "od bas";
-                if (ob > 0) cat_s(k[2].value, "+");
-                { char nb[8]; itoa_s(ob, nb); cat_s(k[2].value, nb); }
-                k[2].amt = og->od_bass / 10.0f;
-                k[3].label = "od mid";
-                if (om > 0) cat_s(k[3].value, "+");
-                { char nb[8]; itoa_s(om, nb); cat_s(k[3].value, nb); }
-                k[3].amt = og->od_mid / 10.0f;
+                /* 5/5 AMP+DRIVE: K1..K4 = GRIT, DRIVE, AMP (122/JCM900), LIMIT */
+                k[0].label = "grit";
+                if (og->grit_amt == 0) cat_s(k[0].value, "OFF"); else pct_text(k[0].value, og->grit_amt);
+                k[0].amt = og->grit_amt / 100.0f;
+                k[1].label = "drive";
+                if (p->drive == 0) cat_s(k[1].value, "OFF"); else itoa_s((int)p->drive, k[1].value);
+                k[1].amt = p->drive / 100.0f;
+                k[2].label = "amp";
+                cat_s(k[2].value, og->od_type ? "MAJOR" : "122");
+                k[2].n = 2; k[2].cur = og->od_type ? 1 : 0;
+                k[3].label = "limit";
+                if (og->lim_amt == 0) cat_s(k[3].value, "OFF"); else pct_text(k[3].value, og->lim_amt);
+                k[3].amt = og->lim_amt / 100.0f;
             }
         } else if (stage_mix.slot[0].eng == ENG_VA) {
             const va_state_t *vs = &stage_mix.slot[0].u.va;
@@ -1715,10 +1712,10 @@ static void knob_turn(int page, int i, int d)
                 else if (i == 2) og->rot_slow_dhz = (uint8_t)clamp((int)og->rot_slow_dhz + d, 3, 60);
                 else if (i == 3) og->rot_fast_dhz = (uint8_t)clamp((int)og->rot_fast_dhz + d * 2, 40, 100);
             } else {
-                if (i == 0) p->drive = (uint8_t)clamp((int)p->drive + d * 2, 0, 100);
-                else if (i == 1) og->od_type = (uint8_t)clamp((int)og->od_type + d, 0, 1);
-                else if (i == 2) og->od_bass = (uint8_t)clamp((int)og->od_bass + d, 0, 10);
-                else if (i == 3) og->od_mid = (uint8_t)clamp((int)og->od_mid + d, 0, 10);
+                if (i == 0) og->grit_amt = (uint8_t)clamp((int)og->grit_amt + d * 4, 0, 100);
+                else if (i == 1) p->drive = (uint8_t)clamp((int)p->drive + d * 2, 0, 100);
+                else if (i == 2) og->od_type = (uint8_t)clamp((int)og->od_type + d, 0, 1);
+                else if (i == 3) og->lim_amt = (uint8_t)clamp((int)og->lim_amt + d * 4, 0, 100);
             }
         } else if (stage_mix.slot[0].eng == ENG_VA) {
             va_state_t *vs = &stage_mix.slot[0].u.va;
@@ -2498,16 +2495,16 @@ static void cc_controls(uint32_t now)
                 else if (i == 2) og->perc_vol = (uint8_t)clamp((int)og->perc_vol + d * 4, 0, 100);
             } else if (stage_para_sub == 2u) {
                 if (i == 0) og->xt_leak = (uint8_t)clamp((int)og->xt_leak + d * 4, 0, 100);
-                else if (i == 1) og->grit_amt = (uint8_t)clamp((int)og->grit_amt + d * 4, 0, 100);
+                else if (i == 1) og->glue_amt = (uint8_t)clamp((int)og->glue_amt + d * 4, 0, 100);
                 /* i == 2 (K7): intentionally spare */
             } else if (stage_para_sub == 3u) {
                 if (i == 0) og->rot_width = (uint8_t)clamp((int)og->rot_width + d * 4, 0, 100);
                 else if (i == 1) og->cv_mode = (uint8_t)clamp((int)og->cv_mode + d, 0, 6);
                 /* i == 2 (K7): intentionally spare */
             } else {
-                if (i == 0) og->od_treb = (uint8_t)clamp((int)og->od_treb + d, 0, 10);
-                else if (i == 1) og->glue_amt = (uint8_t)clamp((int)og->glue_amt + d * 4, 0, 100);
-                else if (i == 2) og->lim_amt = (uint8_t)clamp((int)og->lim_amt + d * 4, 0, 100);
+                if (i == 0) og->od_bass = (uint8_t)clamp((int)og->od_bass + d, 0, 10);
+                else if (i == 1) og->od_mid = (uint8_t)clamp((int)og->od_mid + d, 0, 10);
+                else if (i == 2) og->od_treb = (uint8_t)clamp((int)og->od_treb + d, 0, 10);
             }
             ui.active = 4 + i;
             ui.full = 1;
@@ -3236,9 +3233,9 @@ static void draw_page(void)
                 k2[0].label = "leak";
                 if (og->xt_leak == 0) cat_s(k2[0].value, "OFF"); else pct_text(k2[0].value, og->xt_leak);
                 k2[0].amt = og->xt_leak / 100.0f;
-                k2[1].label = "grit";
-                if (og->grit_amt == 0) cat_s(k2[1].value, "OFF"); else pct_text(k2[1].value, og->grit_amt);
-                k2[1].amt = og->grit_amt / 100.0f;
+                k2[1].label = "glue";
+                if (og->glue_amt == 0) cat_s(k2[1].value, "OFF"); else pct_text(k2[1].value, og->glue_amt);
+                k2[1].amt = og->glue_amt / 100.0f;
             } else if (stage_para_sub == 3u) {
                 int cvm = og->cv_mode > 6 ? 6 : (int)og->cv_mode;
                 k2[0].label = "width";
@@ -3246,18 +3243,20 @@ static void draw_page(void)
                 k2[0].amt = og->rot_width / 100.0f;
                 k2[1].label = "c/v";    cat_s(k2[1].value, CVN[cvm]); k2[1].n = 7; k2[1].cur = cvm;
             } else {
-                int ot = (int)og->od_treb - 5;
+                int ob = (int)og->od_bass - 5, om = (int)og->od_mid - 5, ot = (int)og->od_treb - 5;
                 char nb[8];
-                k2[0].label = "od trb";
-                if (ot > 0) cat_s(k2[0].value, "+");
-                itoa_s(ot, nb); cat_s(k2[0].value, nb);
-                k2[0].amt = og->od_treb / 10.0f;
-                k2[1].label = "glue";
-                if (og->glue_amt == 0) cat_s(k2[1].value, "OFF"); else pct_text(k2[1].value, og->glue_amt);
-                k2[1].amt = og->glue_amt / 100.0f;
-                k2[2].label = "limit";
-                if (og->lim_amt == 0) cat_s(k2[2].value, "OFF"); else pct_text(k2[2].value, og->lim_amt);
-                k2[2].amt = og->lim_amt / 100.0f;
+                k2[0].label = "od bas";
+                if (ob > 0) cat_s(k2[0].value, "+");
+                itoa_s(ob, nb); cat_s(k2[0].value, nb);
+                k2[0].amt = og->od_bass / 10.0f;
+                k2[1].label = "od mid";
+                if (om > 0) cat_s(k2[1].value, "+");
+                itoa_s(om, nb); cat_s(k2[1].value, nb);
+                k2[1].amt = og->od_mid / 10.0f;
+                k2[2].label = "od trb";
+                if (ot > 0) cat_s(k2[2].value, "+");
+                itoa_s(ot, nb); cat_s(k2[2].value, nb);
+                k2[2].amt = og->od_treb / 10.0f;
             }
             k2[3].label = "master";
             pct_text(k2[3].value, mpct);
