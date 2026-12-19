@@ -487,12 +487,24 @@ void erk_note_on(int key, int vel)
                 ? (uint32_t)(((float)v->inc * (float)s1->rate) / (float)sbase->rate) : v->inc;
             if (inc1 > 0xFFFFu) inc1 = 0xFFFFu;
             v->nst = 2;
-            stream_start(&v->st[0], s0, ((32767 - e->w) * (int32_t)s0->gain) >> 12);
-            stream_start(&v->st[1], s1, (e->w * (int32_t)s1->gain) >> 12);
+            if (mbk && mbk->kind == MS_KIND_PIANO) {
+                /* Master Stage: additive hybrid layering, piano only -- Layer 0 (cheap low-rate
+                 * body) always plays at full weight; Layer 1 (crisp high-rate) sums on top, scaled
+                 * only by velocity (e->w), instead of crossfading weight away from Layer 0. The
+                 * loop-entry handover below always settles back onto Layer 0 alone (v->keep = 0),
+                 * so only one sample ever loops -- Layer 1 is an attack-only addition. */
+                stream_start(&v->st[0], s0, (int32_t)s0->gain << 3);
+                stream_start(&v->st[1], s1, (e->w * (int32_t)s1->gain) >> 12);
+                v->keep = 0;
+                v->wend = clampi((int32_t)s0->gain << 3, 0, 32767);
+            } else {
+                stream_start(&v->st[0], s0, ((32767 - e->w) * (int32_t)s0->gain) >> 12);
+                stream_start(&v->st[1], s1, (e->w * (int32_t)s1->gain) >> 12);
+                v->keep = e->w >= 16384;
+                v->wend = clampi((int32_t)(v->keep ? s1->gain : s0->gain) << 3, 0, 32767);
+            }
             v->st[0].inc = inc0;
             v->st[1].inc = inc1;
-            v->keep = e->w >= 16384;
-            v->wend = clampi((int32_t)(v->keep ? s1->gain : s0->gain) << 3, 0, 32767);
         } else {
             v->nst = 1;
             stream_start(&v->st[0], s0, (int32_t)s0->gain << 3);    /* Q12 -> Q15 */

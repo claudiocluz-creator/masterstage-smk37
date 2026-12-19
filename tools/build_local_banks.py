@@ -375,22 +375,23 @@ def build_msb1_2layer(name, zones_all, target_roots, vel_lo_pick, vel_hi_pick, t
             m1, m2, mr1, mr2, knee, inc, pan_l, pan_r, a_floor, dark,
             best_z, flags, 0, 0, 0, 0, 0))
 
-    # Build erk_vel[128] with USER's BODY-RETENTION DYNAMIC MIXER:
-    # Soft (1..44): 100% Layer 0 (warm body)
-    # Mid (45..95): smooth rise of Layer 1 (0% -> 48%)
-    # Hard (96..127): 40% warm body + 60% bright ff attack (w caps at ~62% = 20315!)
+    # Build erk_vel[128] for the ADDITIVE hybrid layering (piano only, erk.c MS_KIND_PIANO path):
+    # Layer 0 (16 kHz warm body) always plays at full weight, every velocity, through the whole
+    # note including the sustain loop -- it's the cheap low-rate "grave e corpo" foundation.
+    # Layer 1 (18-30 kHz crisp) is summed on top only during the attack, starting low from v=30
+    # and rising to a strong but headroom-safe peak at v=127; erk.c always settles back onto
+    # Layer 0 alone before the sustain loop, so only one sample ever loops (no 2-loop beating risk).
     vel_bin = bytearray()
     for v in range(128):
         vf = v / 127.0
         amp = int(round((0.10 + 0.90 * (vf ** 1.45)) * 32767.0))
         a_coef = int(round((0.18 + 0.82 * (vf ** 1.15)) * 16384.0))
-        if v <= 42:
+        if v <= 30:
             w = 0
             l0, l1 = 0, 0
         else:
-            t = (v - 42) / 85.0
-            # Cap at 0.62 so hard velocity retains ~38% warm low-end body + 62% bright ff!
-            w = int(round((t ** 0.95) * 0.62 * 32767.0))
+            t = (v - 30) / 97.0
+            w = int(round((t ** 0.85) * 0.85 * 32767.0))
             l0, l1 = 0, 1
         vel_bin.extend(struct.pack('<HHHBB', amp, a_coef, w, l0, l1))
 
