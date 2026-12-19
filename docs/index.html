@@ -376,12 +376,15 @@
         <div class="osc-box">
           <div class="osc-title">OSC 1 + Sub</div>
           <div class="row">
-            <select id="vaWave" style="flex:1;"><option value="0">Saw</option><option value="1">Pulse / PWM</option><option value="2">Triangle</option><option value="3" selected>Supersaw 5x</option><option value="4">DWGS Digital</option></select>
+            <select id="vaWave" style="flex:1;"><option value="0">Saw</option><option value="1">Pulse / PWM</option><option value="2">Triangle</option><option value="3" selected>Supersaw 5x</option><option value="4">DWGS Digital</option><option value="5">Sine</option><option value="6">Morph (Saw↔Pulse)</option></select>
             <select id="vaDwgs" style="flex:1;"><option value="0">DWGS: Organ</option><option value="1">DWGS: Bell</option><option value="2">DWGS: Vox</option><option value="3">DWGS: Brass</option><option value="4">DWGS: EP</option><option value="5">DWGS: Reed</option><option value="6">DWGS: Bass</option><option value="7">DWGS: Air</option></select>
           </div>
           <div class="row"><label>Detune / Sub</label>
             <input type="range" id="vaDet" min="0" max="100" value="55" title="Detune"><span class="val" id="vaDetV">55</span>
             <input type="range" id="vaSub" min="0" max="100" value="25" title="Sub -1 oct"><span class="val" id="vaSubV">25</span>
+          </div>
+          <div class="row"><label>PW / Shape</label>
+            <input type="range" id="vaPw" min="0" max="100" value="50" title="Pulse Width (wave=Pulse) or Saw↔Pulse Shape (wave=Morph)"><span class="val" id="vaPwV">50</span>
           </div>
         </div>
 
@@ -957,7 +960,7 @@ function buildUserPatchBytes() {
     b[52] = +$('orgAir').value;
     b[53] = 0xA5;
   } else if (eng === 4) { // va_params_t(18B) @16 + va_extra_t(36B) @34
-    b[16] = +$('vaWave').value; b[17] = +$('vaDet').value; b[18] = 50; b[19] = +$('vaSub').value;
+    b[16] = +$('vaWave').value; b[17] = +$('vaDet').value; b[18] = +$('vaPw').value; b[19] = +$('vaSub').value;
     b[20] = +$('vaFtype').value; b[21] = +$('vaCut').value; b[22] = +$('vaRes').value; b[23] = +$('vaFenv').value;
     b[24] = +$('vaAtt').value; b[25] = 35; b[26] = 85; b[27] = +$('vaRel').value;
     b[28] = +$('vaAtt').value; b[29] = 40; b[30] = 60; b[31] = +$('vaRel').value;

@@ -300,6 +300,8 @@ static uint16_t stage_smp_rel_ms = 250u; /* Multi-Sampler live Release (0..2500 
 static uint8_t stage_cf_on;              /* Multi-Sampler dynamic cutoff envelope: off by default */
 static uint16_t stage_cf_start_ms = 400u;  /* ms held before the cutoff starts closing (0..6000) */
 static uint16_t stage_cf_time_ms = 1500u;  /* ms the close itself takes, start to fully shut (50..8000) */
+static uint8_t stage_l2_cut = 100u;      /* Multi-Sampler Layer 2 (the additive attack layer) cutoff: 100 = open */
+static uint16_t stage_l2_rel_ms;         /* Multi-Sampler Layer 2 fade time override: 0 = bank native (0..4000) */
 static uint8_t stage_split_learn;        /* 1 while SCALE held: next key sets split_note */
 static uint8_t stage_split_set;          /* 1 if a key set split_note during this SCALE hold */
 static uint8_t stage_sys_sub;            /* 0 = System, 1 = Tuning, 2 = Shortcuts Help */
@@ -1415,15 +1417,17 @@ static void knobs_of(int page, knob_t *k)
                 k[3].amt = (float)(fe + 100) / 200.0f;
             } else if (stage_para_sub == 1u) {
                 /* 2/4 OSC 1-3: K1..K4 = WAVE 1, PW/DET, DWGS (1..16), XMOD */
-                static const char *const W1[6] = {"Saw", "Pulse", "Tri", "SSaw", "DWGS", "Sine"};
+                static const char *const W1[7] = {"Saw", "Pulse", "Tri", "SSaw", "DWGS", "Sine", "Morph"};
                 static const char *const DW[16] = {
                     "Organ", "Bell", "Vox", "Brass", "EP", "Reed", "Bass", "Air",
                     "Clav", "Metal", "Digi", "Choir", "Acid", "Pluck", "Lead", "Glass"
                 };
                 static const char *const XM[3] = {"OFF", "Sync", "Ring"};
-                k[0].label = "wave 1"; cat_s(k[0].value, W1[p->wave < 6u ? p->wave : 0u]); k[0].n = 6; k[0].cur = (int)p->wave;
+                k[0].label = "wave 1"; cat_s(k[0].value, W1[p->wave < 7u ? p->wave : 0u]); k[0].n = 7; k[0].cur = (int)p->wave;
                 if (p->wave == VA_WAVE_SUPERSAW) {
                     k[1].label = "detune"; itoa_s((int)p->detune, k[1].value); k[1].amt = p->detune / 100.0f;
+                } else if (p->wave == VA_WAVE_MORPH) {
+                    k[1].label = "shape"; pct_text(k[1].value, p->pw); k[1].amt = p->pw / 100.0f;
                 } else {
                     k[1].label = "pw"; pct_text(k[1].value, p->pw); k[1].amt = (float)(p->pw - 10) / 80.0f;
                 }
@@ -1514,13 +1518,20 @@ static void knobs_of(int page, knob_t *k)
             k[2].amt = stage_smp_att_ms / 1200.0f;
             k[3].label = "releas"; itoa_s((int)stage_smp_rel_ms, k[3].value); cat_s(k[3].value, "m");
             k[3].amt = stage_smp_rel_ms / 2500.0f;
-        } else {
-            /* 2/2 CUTOFF ENV: K1 = ON/OFF, K2 = start time, K3 = close time */
+        } else if (stage_para_sub == 1u) {
+            /* 2/3 CUTOFF ENV: K1 = ON/OFF, K2 = start time, K3 = close time */
             k[0].label = "cf.on"; cat_s(k[0].value, stage_cf_on ? "ON" : "OFF"); k[0].n = 2; k[0].cur = stage_cf_on;
             k[1].label = "cf.at"; itoa_s((int)stage_cf_start_ms, k[1].value); cat_s(k[1].value, "m");
             k[1].amt = stage_cf_start_ms / 6000.0f;
             k[2].label = "cf.tm"; itoa_s((int)stage_cf_time_ms, k[2].value); cat_s(k[2].value, "m");
             k[2].amt = stage_cf_time_ms / 8000.0f;
+        } else {
+            /* 3/3 LAYER 2 (the additive attack layer): K1 = cutoff, K2 = release/fade time */
+            k[0].label = "l2.cut"; pct_text(k[0].value, stage_l2_cut); k[0].amt = stage_l2_cut / 100.0f;
+            k[1].label = "l2.rel";
+            if (stage_l2_rel_ms == 0u) cat_s(k[1].value, "NATIVE");
+            else { itoa_s((int)stage_l2_rel_ms, k[1].value); cat_s(k[1].value, "m"); }
+            k[1].amt = stage_l2_rel_ms / 4000.0f;
         }
     } else if (page == PG_FX) {
         if (stage_fx_sub == 1u) {
@@ -1765,10 +1776,12 @@ static void knob_turn(int page, int i, int d)
                     p->filt_env_amt = (uint8_t)(vs->filt_env_bip > 0 ? vs->filt_env_bip : 0);
                 }
             } else if (stage_para_sub == 1u) {
-                if (i == 0) p->wave = (uint8_t)clamp((int)p->wave + d, 0, 5);
+                if (i == 0) p->wave = (uint8_t)clamp((int)p->wave + d, 0, 6);
                 else if (i == 1) {
                     if (p->wave == VA_WAVE_SUPERSAW)
                         p->detune = (uint8_t)clamp((int)p->detune + d * 3, 0, 100);
+                    else if (p->wave == VA_WAVE_MORPH)
+                        p->pw = (uint8_t)clamp((int)p->pw + d * 3, 0, 100);
                     else
                         p->pw = (uint8_t)clamp((int)p->pw + d * 3, 10, 90);
                 } else if (i == 2) vs->dwgs_idx = (uint8_t)clamp((int)vs->dwgs_idx + d, 0, 15);
@@ -1838,7 +1851,7 @@ static void knob_turn(int page, int i, int d)
                 erk_set_sampler_env((int)stage_smp_att_ms, (int)stage_smp_rel_ms);
             }
             changed();
-        } else {
+        } else if (stage_para_sub == 1u) {
             if (i == 0) {
                 stage_cf_on = (uint8_t)clamp((int)stage_cf_on + d, 0, 1);
                 erk_set_cutoff_env(stage_cf_on, (int)stage_cf_start_ms, (int)stage_cf_time_ms);
@@ -1848,6 +1861,14 @@ static void knob_turn(int page, int i, int d)
             } else if (i == 2) {
                 stage_cf_time_ms = (uint16_t)clamp((int)stage_cf_time_ms + d * 50, 50, 8000);
                 erk_set_cutoff_env(stage_cf_on, (int)stage_cf_start_ms, (int)stage_cf_time_ms);
+            }
+        } else {
+            if (i == 0) {
+                stage_l2_cut = (uint8_t)clamp((int)stage_l2_cut + d * 3, 0, 100);
+                erk_set_layer2((int)stage_l2_cut, (int)stage_l2_rel_ms);
+            } else if (i == 1) {
+                stage_l2_rel_ms = (uint16_t)clamp((int)stage_l2_rel_ms + d * 50, 0, 4000);
+                erk_set_layer2((int)stage_l2_cut, (int)stage_l2_rel_ms);
             }
         }
         ui.active = i; ui.active_at = plat_ms(); ui.strip_q = -1; ui.full = 1;
@@ -2765,7 +2786,8 @@ static void input(void)
                            (stage_mix.slot[0].eng == ENG_ORGAN) ? 5u :
                            (stage_mix.slot[0].eng == ENG_FM) ? 4u :
                            (stage_mix.slot[0].eng == ENG_VA) ? 4u :
-                           (stage_mix.slot[0].eng == ENG_EP) ? 3u : 2u;
+                           (stage_mix.slot[0].eng == ENG_EP) ? 3u :
+                           (stage_mix.slot[0].eng == ENG_SAMPLER) ? 3u : 2u;
             stage_para_sub = (uint8_t)((stage_para_sub + 1u) % nsub);
             ui.full = 1;
         } else {

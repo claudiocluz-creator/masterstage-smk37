@@ -46,6 +46,8 @@ typedef struct {
     uint32_t frac;
     int32_t w, wt;              /* Q15 weight (layer crossfade x the sample's gain): now, the block's target */
     uint32_t inc;               /* per-stream step (supports mixed sample rates per velocity layer!) */
+    int32_t lpy;                 /* Layer 2's own 1-pole lowpass state (erk_set_layer2); untouched, tracks
+                                   * the signal exactly at the default coefficient -- no cost, no change */
     int done;
 } stream;
 
@@ -82,6 +84,8 @@ static int sus, soft, sost;
 static int32_t sus_lvl, soft_lvl;   /* Q15 */
 static int32_t send, send_t;        /* resonance send, Q15 */
 static uint32_t m_half;             /* half pedal: extra decay a block of the notes it holds */
+static int32_t layer2_cut_a = 32768;   /* erk_set_layer2: Layer 1's own lowpass, Q15 (32768 = open, exact bypass) */
+static int32_t layer2_rel_blocks = 0;  /* erk_set_layer2: 0 = bank native (XF_LEN_PIANO / XF_LEN) */
 erk_stats erk_st;
 volatile uint16_t erk_key_lvl[ERK_KEYS];
 volatile uint32_t erk_sost_keys[3];
@@ -175,6 +179,7 @@ static void stream_start(stream *s, const erk_smp *m, int32_t w)
     s->x2 = dec_one(s);
     s->frac = 0;
     s->w = s->wt = w;
+    s->lpy = 0;
 }
 
 /* one ADPCM sample: the prediction, the nibble q (-8..7) at the block's shift, clamped */
@@ -251,7 +256,7 @@ static __attribute__((noinline)) void stream_decode(stream *s, int32_t *out, int
 
 /* one block of a stream into buf: set (add = 0) or accumulate, weighted. inc < 1: at most one source sample an
  * output sample, so a block needs at most 32: decoded first, then interpolated (4-point cubic Hermite) */
-static __attribute__((noinline)) void stream_run(stream *s, uint32_t inc, int32_t *buf, int add)
+static __attribute__((noinline)) void stream_run(stream *s, uint32_t inc, int32_t *buf, int add, int32_t lp_a)
 {
     int32_t a[4 + ERK_BLOCK];
     uint32_t f0 = s->frac, f;
@@ -273,7 +278,8 @@ static __attribute__((noinline)) void stream_run(stream *s, uint32_t inc, int32_
         c2 = x[0] - ((5 * x[1]) >> 1) + 2 * x[2] - (x[3] >> 1);
         c3 = ((x[3] - x[0]) >> 1) + ((3 * (x[1] - x[2])) >> 1);
         y = ((((((c3 * t) >> 12) + c2) * t >> 12) + c1) * t >> 12) + x[1];
-        y = (y * (w >> 8)) >> 15;
+        s->lpy += (lp_a * (y - s->lpy)) >> 15;   /* lp_a = 32768: exact bypass, tracks y, no change */
+        y = (s->lpy * (w >> 8)) >> 15;
         w += dw;
         buf[i] = add ? buf[i] + y : y;
     }
@@ -943,6 +949,15 @@ void erk_set_cutoff_env(int on, int start_ms, int time_ms)
     cf_time_blk = (int32_t)((float)clampi(time_ms, 0, 8000) * ((float)ERK_FS / (float)ERK_BLOCK) * 0.001f);
 }
 
+void erk_set_layer2(int cutoff_0_100, int release_ms)
+{
+    int32_t c = clampi(cutoff_0_100, 0, 100);
+    layer2_cut_a = (c >= 100) ? 32768 : 600 + (c * c * 322) / 10;   /* 100 = open, exact bypass */
+    layer2_rel_blocks = (release_ms > 0)
+        ? (int32_t)((float)clampi(release_ms, 0, 4000) * ((float)ERK_FS / (float)ERK_BLOCK) * 0.001f)
+        : 0;                                                       /* 0 = bank native (XF_LEN_PIANO / XF_LEN) */
+}
+
 void erk_init_ms(const ms_bank *mb, const erk_cfg *c)
 {
     erk_init(mb && !mb->is_msb1 ? &mb->legacy : 0, c);
@@ -1039,7 +1054,8 @@ static void voice_block(voice *v, int32_t *L, int32_t *R)
     }
     v->env = env;
     if (cfg.mode == ERK_SAMPLED && v->nst == 2 && v->blocks >= XF_AT) {   /* layer handover */
-        int32_t xf_len = (mbk && mbk->kind == MS_KIND_PIANO) ? XF_LEN_PIANO : XF_LEN;
+        int32_t xf_len = layer2_rel_blocks > 0 ? layer2_rel_blocks
+                       : (mbk && mbk->kind == MS_KIND_PIANO) ? XF_LEN_PIANO : XF_LEN;
         int32_t k = (int32_t)(v->blocks - XF_AT);
         if (k >= xf_len) {
             if (v->keep)
@@ -1098,7 +1114,7 @@ static void voice_block(voice *v, int32_t *L, int32_t *R)
             inc = (inc * (uint32_t)(bend_q16 >> 2)) >> 14;
             if (inc > 0xFFFFu) inc = 0xFFFFu;
         }
-        stream_run(&v->st[0], inc, buf, 0);
+        stream_run(&v->st[0], inc, buf, 0, 32768);
         erk_st.stream_blocks++;
     } else
         memset(buf, 0, sizeof buf);
@@ -1108,7 +1124,7 @@ static void voice_block(voice *v, int32_t *L, int32_t *R)
             inci = (inci * (uint32_t)(bend_q16 >> 2)) >> 14;
             if (inci > 0xFFFFu) inci = 0xFFFFu;
         }
-        stream_run(&v->st[i], inci, buf, 1);
+        stream_run(&v->st[i], inci, buf, 1, layer2_cut_a);
         erk_st.stream_blocks++;
     }
 #if ERK_MODAL

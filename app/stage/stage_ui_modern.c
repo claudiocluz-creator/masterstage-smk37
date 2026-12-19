@@ -397,7 +397,7 @@ static void ms_page_cb(void)
             /* Unified Modern 2x4 8-Knob Layout for VA (4p), FM (4p), Multi-Sampler (1p), Physical EP (2p) */
             if (eng == ENG_VA) {
                 static const char *const VASUB[4] = {"1/4 FILTER", "2/4 OSC 1-3", "3/4 ENV ADSR", "4/4 MOD+ANA"};
-                static const char *const VAWV[6] = {"SAW", "PULSE", "TRI", "SUPERSAW", "DWGS", "SINE"};
+                static const char *const VAWV[7] = {"SAW", "PULSE", "TRI", "SUPERSAW", "DWGS", "SINE", "MORPH"};
                 static const char *const VAFT[5] = {"LP12", "BP12", "HP12", "MOOG24", "PKG"};
                 const va_state_t *vs = &mix->slot[0].u.va;
                 const va_params_t *p = &vs->p;
@@ -405,7 +405,7 @@ static void ms_page_cb(void)
                 ms_draw_topbar("VA SYNTH", MS_CYAN, VASUB[sub],
                                ms_ui.bpm, ms_ui.beat_pulse, ms_ui.toast0, ms_ui.toast1);
                 cv_rect(6, 31, 112, 56, MS_CARD);
-                cv_text(12, 36, &FONT_T, VAWV[p->wave < 6u ? p->wave : 0u], MS_CYAN);
+                cv_text(12, 36, &FONT_T, VAWV[p->wave < 7u ? p->wave : 0u], MS_CYAN);
                 cv_text(12, 53, &FONT_S, ms_ui.preset_name ? ms_ui.preset_name : "VA PATCH", MS_TXT);
                 cv_text(12, 74, &FONT_T, VAFT[p->filt_type < 5u ? p->filt_type : 0u], MS_ORANGE);
                 cv_rect(122, 31, 112, 56, MS_CARD);
@@ -455,8 +455,8 @@ static void ms_page_cb(void)
                     cv_text(128, 68, &FONT_T, "TRM", MS_DIM); ms_bar_h(154, 71, 74, 5, ep->p.trem_depth, MS_MINT);
                 }
             } else {
-                static const char *const SMPSUB[2] = {"1/2 MULTI-SMP", "2/2 CUTOFF ENV"};
-                int sub = (ms_ui.para_sub >= 0 && ms_ui.para_sub < 2) ? ms_ui.para_sub : 0;
+                static const char *const SMPSUB[3] = {"1/3 MULTI-SMP", "2/3 CUTOFF ENV", "3/3 LAYER 2"};
+                int sub = (ms_ui.para_sub >= 0 && ms_ui.para_sub < 3) ? ms_ui.para_sub : 0;
                 ms_draw_topbar("SAMPLER", MS_MINT, SMPSUB[sub],
                                ms_ui.bpm, ms_ui.beat_pulse, ms_ui.toast0, ms_ui.toast1);
                 cv_rect(6, 31, 112, 56, MS_CARD);

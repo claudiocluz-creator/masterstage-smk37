@@ -684,6 +684,13 @@ void va_render_block(va_state_t *va, int32_t *outL, int32_t *outR, int32_t gain_
                         osc_l = (int32_t)(v->ph[0] >> 17) - 16384 + (va_blep(v->ph[0], inc_arr[0]) >> 1);
                     } else if (p->wave == VA_WAVE_PULSE) {
                         osc_l = ((v->ph[0] < pw_thr) ? 14000 : -14000) - ((va_blep(v->ph[0], inc_arr[0]) - va_blep(v->ph[0] - pw_thr, inc_arr[0])) >> 1);
+                    } else if (p->wave == VA_WAVE_MORPH) {
+                        /* Continuous Saw -> 50%-duty Pulse crossfade; `pw` doubles as the 0..100
+                         * shape knob here (its own fixed 50% threshold, independent of pw_thr, so
+                         * OSC2/OSC3's own Pulse width is unaffected by this OSC1-only control). */
+                        int32_t saw_v = va_eval_wave(v->ph[0], inc_arr[0], 0u, 0u, &va->noise_rng);
+                        int32_t pul_v = va_eval_wave(v->ph[0], inc_arr[0], 1u, 0x80000000u, &va->noise_rng);
+                        osc_l = saw_v + (((pul_v - saw_v) * (int32_t)p->pw) / 100);
                     } else {
                         int32_t t = (int32_t)(v->ph[0] >> 16);
                         osc_l = (t < 32768 ? t : 65535 - t) - 16384;

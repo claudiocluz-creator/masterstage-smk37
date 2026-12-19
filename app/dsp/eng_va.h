@@ -2,7 +2,8 @@
  * Master Stage Firmware — Virtual Analog / Supersaw Engine (Phase 3).
  *
  * Features:
- *  - Waveforms: Saw, Square/PWM, Triangle, and 5-oscillator detuned Stereo Supersaw
+ *  - Waveforms: Saw, Square/PWM, Triangle, 5-oscillator detuned Stereo Supersaw, and a
+ *    continuous Saw<->Pulse Morph (OSC1 only; the `pw` knob doubles as the 0..100 shape)
  *  - Resonant State Variable Filter (SVF: LP / BP / HP) with key tracking & envelope modulation
  *  - Dual ADSR envelopes (Amp + Filter) and Glide / Portamento
  *  - Pure 32-bit per-sample loop (AC791N / pi32v2 mul64-safe) */
@@ -14,7 +15,7 @@
 #define VA_MAX_VOICES 12
 #define VA_SSAW_N     5
 
-enum { VA_WAVE_SAW = 0, VA_WAVE_PULSE = 1, VA_WAVE_TRI = 2, VA_WAVE_SUPERSAW = 3, VA_WAVE_DWGS = 4, VA_WAVE_SINE = 5, VA_WAVE_NOISE = 3 };
+enum { VA_WAVE_SAW = 0, VA_WAVE_PULSE = 1, VA_WAVE_TRI = 2, VA_WAVE_SUPERSAW = 3, VA_WAVE_DWGS = 4, VA_WAVE_SINE = 5, VA_WAVE_MORPH = 6, VA_WAVE_NOISE = 3 };
 enum { VA_FILT_LP  = 0, VA_FILT_BP    = 1, VA_FILT_HP  = 2, VA_FILT_LADDER = 3, VA_FILT_PKG = 4 };
 enum { VA_POLY     = 0, VA_MONO       = 1, VA_LEGATO   = 2 };
 enum { VA_XMOD_OFF = 0, VA_XMOD_SYNC  = 1, VA_XMOD_RING = 2 };

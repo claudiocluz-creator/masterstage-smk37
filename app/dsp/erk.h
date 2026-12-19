@@ -51,6 +51,9 @@ void erk_set_sampler_env(int att_ms, int rel_ms);        /* 0 = bank native; >0 
 void erk_set_cutoff_env(int on, int start_ms, int time_ms); /* per-note filter that closes over time: off by
                                                               * default; start_ms = delay before it begins,
                                                               * time_ms = how long the close itself takes */
+void erk_set_layer2(int cutoff_0_100, int release_ms); /* the additive attack layer (Layer 1) only: cutoff
+                                                          * 100 = open (bank default, exact bypass), 0 = dark;
+                                                          * release_ms 0 = bank native fade time, >0 = custom */
 void erk_note_on(int key, int vel);           /* MIDI key, velocity 1..127 */
 void erk_note_off(int key);
 void erk_sustain(int val);                    /* 0..127: half pedal in between */
