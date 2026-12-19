@@ -23,6 +23,9 @@
 #define MIXSH 12                /* voice out: int16 * Q15 >> 12 -> mix scale 2^18 */
 #define XF_AT 300               /* two layers: from ~0.22 s the voice hands over to the dominant one ... */
 #define XF_LEN 128              /* ... over ~90 ms (two looped layers would interfere, and it halves the cost) */
+#define XF_LEN_PIANO 620        /* piano's additive crystal layer fades out over ~450 ms instead (finishes
+                                 * ~0.67 s in) -- the brief, sharp attack-only burst was dropping to the
+                                 * bare body layer abruptly; a slower fade reads as a natural decay instead */
 #define HY_A 250                /* hybrid: the sampled attack hands over to the partials from ~0.18 s ... */
 #define HY_MID 345              /* ... (the partials were measured at 0.25 s: their decay runs from here) ... */
 #define HY_B 415                /* ... to ~0.30 s (equal power) */
@@ -1010,16 +1013,17 @@ static void voice_block(voice *v, int32_t *L, int32_t *R)
         v->a = v->a_floor + muls(v->a - v->a_floor, (int32_t)v->dark, 16);
     v->env = env;
     if (cfg.mode == ERK_SAMPLED && v->nst == 2 && v->blocks >= XF_AT) {   /* layer handover */
+        int32_t xf_len = (mbk && mbk->kind == MS_KIND_PIANO) ? XF_LEN_PIANO : XF_LEN;
         int32_t k = (int32_t)(v->blocks - XF_AT);
-        if (k >= XF_LEN) {
+        if (k >= xf_len) {
             if (v->keep)
                 v->st[0] = v->st[1];
             v->st[0].w = v->st[0].wt = v->wend;
             v->nst = 1;
         } else {
             int32_t e0 = v->keep ? 0 : v->wend, e1 = v->keep ? v->wend : 0;
-            v->st[0].wt = v->w0s + (e0 - v->w0s) * (k + 1) / XF_LEN;
-            v->st[1].wt = v->w1s + (e1 - v->w1s) * (k + 1) / XF_LEN;
+            v->st[0].wt = v->w0s + (e0 - v->w0s) * (k + 1) / xf_len;
+            v->st[1].wt = v->w1s + (e1 - v->w1s) * (k + 1) / xf_len;
         }
     }
     g = gain_of(v);

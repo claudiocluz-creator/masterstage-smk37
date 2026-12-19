@@ -4,7 +4,7 @@ Local-only SF2 -> 2-Layer Mixed-Rate MSB1 Flash Bank Converter (Option A: ~206 K
 Converts user's local SoundFonts into C header arrays inside app/dsp/local_banks/ (gitignored):
   1. NORD PIANO 5          (~82 KB, 7 zones x 2 layers: mp 16 kHz + ff 22-30 kHz hybrid, 40/60 body-retention)
   2. NORD GRAND 1 (Stg 2)  (~82 KB, 7 zones x 2 layers: mp 16 kHz + ff 22-30 kHz hybrid, 40/60 body-retention)
-  3. STEREO BRASS ENS      (~64 KB, 16 zones x 2 layers: mp 16 kHz + hybrid HD, full keyboard coverage)
+  3. STEREO BRASS ENS      (~64 KB, 8 zones x 2 layers: mp 16 kHz + hybrid HD, flat-splice loops)
 """
 import os, struct, zipfile, math
 import numpy as np
@@ -120,7 +120,11 @@ def make_looped_sample(pcm, sr, target_n, midi_note, is_brass=False):
     f0 = 440.0 * (2.0 ** ((midi_note - 69) / 12.0))
     T = float(sr) / max(f0, 27.5)
 
-    # Pick k periods giving 96 <= k*T <= 720 (or up to 1200 for deep bass) with <0.8 cents pitch error
+    # Pick k periods giving 96 <= k*T <= 720 (or up to 1200 for deep bass) with <0.8 cents pitch error.
+    # (Brass carries a slow ~1-2 Hz chorus/beat drift between the ensemble's real players, inherent to
+    # the source; tried lengthening this loop to span more of that drift, but it measured WORSE -- a
+    # longer window lets the drift move further across it, widening the wrap-point mismatch. A short
+    # loop plus picking WHERE it sits -- see ls search below -- works better.)
     max_lp_cap = 1200.0 if midi_note < 40 else 720.0
     best_k, best_score = None, 1e9
     max_k = max(2, int(max_lp_cap / T) + 1)
@@ -140,27 +144,52 @@ def make_looped_sample(pcm, sr, target_n, midi_note, is_brass=False):
     target_lp = max(96, int(round(best_k * T)))
 
     # Place loop_start as late as budget allows (maximize real natural attack/decay before loop!)
-    ls = max(32 * 6, ((target_n - target_lp - 32) // 32) * 32)
-    if ls + target_lp + 64 >= len(pcm):
-        ls = max(32 * 4, ((len(pcm) - target_lp - 64) // 32) * 32)
-    if len(pcm) < ls + target_lp + 64:
-        pcm = np.pad(pcm, (0, ls + target_lp + 64 - len(pcm)))
+    ls_latest = max(32 * 6, ((target_n - target_lp - 32) // 32) * 32)
+    if ls_latest + target_lp + 64 >= len(pcm):
+        ls_latest = max(32 * 4, ((len(pcm) - target_lp - 64) // 32) * 32)
+    if len(pcm) < ls_latest + target_lp + 64:
+        pcm = np.pad(pcm, (0, ls_latest + target_lp + 64 - len(pcm)))
 
-    # Sample-exact fine search (+/- 24 samples around exact harmonic period, was +/- 3: a wider net
-    # finds a cleaner splice point for the inharmonic partials a single-f0 period estimate misses)
-    # for max waveform correlation
-    x_len = max(32, min(target_lp // 2, ls - 32, 320))
-    tpl = pcm[ls - x_len:ls]
-    t_norm = float(np.sqrt(np.sum(tpl * tpl))) + 1e-12
-    best_r, best_le = -2.0, ls + target_lp
-    lo = max(ls + 64, ls + target_lp - 24)
-    hi = min(len(pcm) - 1, ls + target_lp + 25)
-    for le in range(lo, hi):
-        seg = pcm[le - x_len:le]
-        r = float(np.dot(seg, tpl)) / (t_norm * (float(np.sqrt(np.sum(seg * seg))) + 1e-12))
-        if r > best_r:
-            best_r = r
-            best_le = le
+    def fine_search(ls):
+        # Sample-exact fine search (+/- 24 samples around exact harmonic period, was +/- 3: a wider
+        # net finds a cleaner splice point for the inharmonic partials a single-f0 period estimate
+        # misses) for max waveform correlation.
+        x_len = max(32, min(target_lp // 2, ls - 32, 320))
+        tpl = pcm[ls - x_len:ls]
+        t_norm = float(np.sqrt(np.sum(tpl * tpl))) + 1e-12
+        best_r, best_le = -2.0, ls + target_lp
+        lo = max(ls + 64, ls + target_lp - 24)
+        hi = min(len(pcm) - 1, ls + target_lp + 25)
+        for le in range(lo, hi):
+            seg = pcm[le - x_len:le]
+            r = float(np.dot(seg, tpl)) / (t_norm * (float(np.sqrt(np.sum(seg * seg))) + 1e-12))
+            if r > best_r:
+                best_r = r
+                best_le = le
+        return best_r, best_le, x_len
+
+    if not is_brass:
+        ls = ls_latest
+        best_r, best_le, x_len = fine_search(ls)
+    else:
+        # Brass (ensemble): a short loop always freezes some instant of the players' slow chorus
+        # drift. Rather than widen that window (tried, measured worse), try several candidate loop
+        # placements across the note and keep whichever one sits at a locally FLAT point of that
+        # drift -- i.e. the level just before the loop already nearly matches the level just after
+        # it, so the wrap-around is a small step instead of a jump.
+        candidates = sorted(set(max(32 * 6, (c // 32) * 32) for c in
+                                 np.linspace(32 * 10, ls_latest, 6).astype(int)))
+        best_combo, ls, best_r, best_le, x_len = 1e18, ls_latest, -2.0, ls_latest + target_lp, 320
+        for ls_try in candidates:
+            if ls_try + target_lp + 64 >= len(pcm) or ls_try < 32 * 6:
+                continue
+            r, le, w = fine_search(ls_try)
+            lvl_before = float(np.sqrt(np.mean(pcm[max(0, ls_try - w):ls_try] ** 2)) + 1e-9)
+            lvl_after = float(np.sqrt(np.mean(pcm[le:le + w] ** 2)) + 1e-9)
+            db_mismatch = abs(20.0 * np.log10(lvl_before / lvl_after))
+            combo = db_mismatch - 2.0 * r      # minimize level mismatch, maximize correlation
+            if combo < best_combo:
+                best_combo, ls, best_r, best_le, x_len = combo, ls_try, r, le, w
 
     loop_len = best_le - ls
     out = pcm[:best_le].copy()
@@ -444,9 +473,12 @@ def main():
     b_ng1 = build_msb1_2layer('NORD GRAND 1', z_ng1, [33, 45, 54, 62, 70, 79, 91], 50, 110, 170 * 1024, is_brass=False)
     write_c_header(os.path.join(out_dir, 'nord_grand1_bank.h'), 'LOCAL_NORD_G1', b_ng1)
 
+    # 8 zones (half of the 16 real ones available): fewer zones leaves headroom, and the fix for the
+    # ensemble's chorus/beat tremolo is make_looped_sample()'s flat-splice-point search (is_brass=True
+    # below), not more zones or a longer loop window (a longer window measured worse -- see there).
     z_brs = parse_sf2_zones(open(os.path.join(dl, 'Stereo_Brass_Ens.sf2'), 'rb').read())
     b_brs = build_msb1_2layer('BRASS ENS', z_brs,
-        [36, 39, 42, 45, 48, 51, 54, 57, 60, 63, 66, 69, 72, 75, 78, 81], 80, 127, 64 * 1024, is_brass=True)
+        [36, 42, 48, 54, 60, 66, 72, 78], 80, 127, 64 * 1024, is_brass=True)
     write_c_header(os.path.join(out_dir, 'brass_ens_bank.h'), 'LOCAL_BRASS_ENS', b_brs)
 
     tot = len(b_np5) + len(b_ng1) + len(b_brs)
