@@ -340,6 +340,9 @@ void organ_init(organ_state_t *o)
     o->od_bass      = 5u;      /* 3-Band Overdrive Tone Stack: 5 = flat (0..10) */
     o->od_mid       = 5u;
     o->od_treb      = 5u;
+    o->glue_amt     = 100u;    /* 6550 Tube + Iron Transformer glue depth (100 = full, unchanged default) */
+    o->lim_amt      = 100u;    /* Stage 6 peak limiter depth (100 = full, unchanged default) */
+    o->leslie_depth = 100u;    /* Stage 3 Leslie crossover+formant+delay wet amount (100 = full, unchanged default) */
     o->horn_spd     = 7 * 311653;
     o->bass_spd     = 7 * 267131;
     o->horn_dl      = org_rot_dl[0];
@@ -741,6 +744,10 @@ void organ_render_block(organ_state_t *o, int32_t *outL, int32_t *outR, int32_t 
                                       + 0.063f * (float)(o->horn_bal > 6u ? (o->horn_bal - 6u) : 0u));
         float cab_comp = (ct > 0) ? (1.0f / (1.0f + 0.20f * wood_g)) : 1.0f;
         float lim_g    = (o->out_lim > 0.01f && o->out_lim <= 1.0f) ? o->out_lim : 1.0f;
+        /* Character screen: live-tunable depth of 3 formerly-fixed stages (100 = unchanged default) */
+        float glue_scale = (float)(o->glue_amt > 100u ? 100u : o->glue_amt) * 0.01f;
+        float lim_scale  = (float)(o->lim_amt  > 100u ? 100u : o->lim_amt)  * 0.01f;
+        float lesl_scale = (float)(o->leslie_depth > 100u ? 100u : o->leslie_depth) * 0.01f;
         int is_jcm     = (o->od_type != 0u);
         float cv_tgt, cv_cur, cv_step;
 
@@ -808,12 +815,16 @@ void organ_render_block(organ_state_t *o, int32_t *outL, int32_t *outR, int32_t 
                 float u = x * (1.0f / 11000.0f);
                 float ub = u + 0.07f;
                 float t = ub / (1.0f + 0.22f * org_abs_f(ub)) - 0.068927f; /* b039: stronger 6550 + transformer glue */
-                x = t * 11000.0f;
+                float glued = t * 11000.0f;
+                x = x + (glued - x) * glue_scale; /* Character screen: 0 = bypass, 100 = unchanged default */
                 o->od_prev_x = x * (1.0f / 8192.0f);
             }
 
             /* Stage 3: True 2-Pole Leslie 122 Crossover (225 Hz 15" Drum LP + 720 Hz Jensen V21 Horn HP).
-             * Tight 400-500 Hz scoop (b033 low-mid), +3.5 dB @ 1.56 kHz + silky >4.5 kHz air! */
+             * Tight 400-500 Hz scoop (b033 low-mid), +3.5 dB @ 1.56 kHz + silky >4.5 kHz air!
+             * dry_x snapshot lets the Character screen's "lesdpth" blend Stage 3 back toward the
+             * flat direct preamp tone without disturbing the independent cab/tape stages below. */
+            float dry_x = x;
             if (o->p.rotary_on) {
                 o->xover_lp  += (x - o->xover_lp)  * 0.036f; /* ~225 Hz stage 1 (tight b033 low-mid) */
                 o->xover_lp2 += (o->xover_lp - o->xover_lp2) * 0.036f; /* 12 dB/oct tight 15" drum LP */
@@ -861,6 +872,10 @@ void organ_render_block(organ_state_t *o, int32_t *outL, int32_t *outR, int32_t 
             } else {
                 /* Rotary OFF: 100% flat direct B3 preamp output (all 9 drawbars flat at C4) */
                 l = r = x;
+            }
+            if (o->p.rotary_on && lesl_scale < 0.999f) {
+                l = dry_x + (l - dry_x) * lesl_scale;
+                r = dry_x + (r - dry_x) * lesl_scale;
             }
 
             /* Stage 4: Multi-Resonant Leslie 122 Wooden Cabinet (3 parallel formants: 240 Hz Wood Box +
@@ -931,17 +946,21 @@ void organ_render_block(organ_state_t *o, int32_t *outL, int32_t *outR, int32_t 
                 o->tape_lp_r = r;
             }
 
-            /* Stage 6: Transparent Stereo Envelope Peak Limiter (-1.2 dBFS ceiling, 0% hard-clip, ~80 ms release) */
+            /* Stage 6: Transparent Stereo Envelope Peak Limiter (-1.2 dBFS ceiling, 0% hard-clip, ~80 ms release).
+             * Character screen's "limit" blends the applied gain reduction toward unity (0 = bypassed here;
+             * the master-bus limiter in stage_fx.c still guards the final output either way). */
             {
                 float pk = org_abs_f(l);
                 float pr = org_abs_f(r);
+                float g_app;
                 if (pr > pk) pk = pr;
                 if (pk * lim_g > 28500.0f)
                     lim_g = 28500.0f / pk;
                 else
                     lim_g += (1.0f - lim_g) * 0.00028f;
-                l *= lim_g;
-                r *= lim_g;
+                g_app = 1.0f + (lim_g - 1.0f) * lim_scale;
+                l *= g_app;
+                r *= g_app;
             }
 
             outL[s] += (dsp_sat16((int32_t)l) * gain_q15) >> 12;

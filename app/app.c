@@ -1333,8 +1333,8 @@ static void knobs_of(int page, knob_t *k)
                 k[3].label = "tape";
                 pct_text(k[3].value, og->tape_warm);
                 k[3].amt = og->tape_warm / 100.0f;
-            } else {
-                /* 4/4 DRIVE+ROT: K1..K4 = DRIVE, AMP (122/JCM900), OD BAS, OD MID */
+            } else if (stage_para_sub == 3u) {
+                /* 4/5 DRIVE+ROT: K1..K4 = DRIVE, AMP (122/JCM900), OD BAS, OD MID */
                 int ob = (int)og->od_bass - 5, om = (int)og->od_mid - 5;
                 k[0].label = "drive";
                 if (p->drive == 0) cat_s(k[0].value, "OFF"); else itoa_s((int)p->drive, k[0].value);
@@ -1350,6 +1350,20 @@ static void knobs_of(int page, knob_t *k)
                 if (om > 0) cat_s(k[3].value, "+");
                 { char nb[8]; itoa_s(om, nb); cat_s(k[3].value, nb); }
                 k[3].amt = og->od_mid / 10.0f;
+            } else {
+                /* 5/5 CHARACTER: K1..K4 = GLUE, LIMIT, LESLIE DEPTH, (spare) -- live depth of the
+                 * 3 stages that used to be hardwired always-on: 6550 tube glue, the Stage 6 peak
+                 * limiter, and the Stage 3 Leslie crossover+formant+delay wet amount. */
+                k[0].label = "glue";
+                if (og->glue_amt == 0) cat_s(k[0].value, "OFF"); else pct_text(k[0].value, og->glue_amt);
+                k[0].amt = og->glue_amt / 100.0f;
+                k[1].label = "limit";
+                if (og->lim_amt == 0) cat_s(k[1].value, "OFF"); else pct_text(k[1].value, og->lim_amt);
+                k[1].amt = og->lim_amt / 100.0f;
+                k[2].label = "lesdpth";
+                if (og->leslie_depth == 0) cat_s(k[2].value, "OFF"); else pct_text(k[2].value, og->leslie_depth);
+                k[2].amt = og->leslie_depth / 100.0f;
+                k[3].label = 0; k[3].value[0] = 0; k[3].amt = -1.0f; k[3].n = 0; k[3].cur = 0;
             }
         } else if (stage_mix.slot[0].eng == ENG_VA) {
             const va_state_t *vs = &stage_mix.slot[0].u.va;
@@ -1691,11 +1705,15 @@ static void knob_turn(int page, int i, int d)
                 else if (i == 1) og->pre_glue = (uint8_t)clamp((int)og->pre_glue + d * 4, 0, 100);
                 else if (i == 2) og->cab_tone = (uint8_t)clamp((int)og->cab_tone + d * 4, 0, 100);
                 else if (i == 3) og->tape_warm = (uint8_t)clamp((int)og->tape_warm + d * 4, 0, 100);
-            } else {
+            } else if (stage_para_sub == 3u) {
                 if (i == 0) p->drive = (uint8_t)clamp((int)p->drive + d * 2, 0, 100);
                 else if (i == 1) og->od_type = (uint8_t)clamp((int)og->od_type + d, 0, 1);
                 else if (i == 2) og->od_bass = (uint8_t)clamp((int)og->od_bass + d, 0, 10);
                 else if (i == 3) og->od_mid = (uint8_t)clamp((int)og->od_mid + d, 0, 10);
+            } else {
+                if (i == 0) og->glue_amt = (uint8_t)clamp((int)og->glue_amt + d * 4, 0, 100);
+                else if (i == 1) og->lim_amt = (uint8_t)clamp((int)og->lim_amt + d * 4, 0, 100);
+                else if (i == 2) og->leslie_depth = (uint8_t)clamp((int)og->leslie_depth + d * 4, 0, 100);
             }
         } else if (stage_mix.slot[0].eng == ENG_VA) {
             va_state_t *vs = &stage_mix.slot[0].u.va;
@@ -2480,11 +2498,12 @@ static void cc_controls(uint32_t now)
                 if (i == 0) og->horn_bal = (uint8_t)clamp((int)og->horn_bal + d, 0, 12);
                 else if (i == 1) og->rot_width = (uint8_t)clamp((int)og->rot_width + d * 4, 0, 100);
                 else if (i == 2) og->xt_leak = (uint8_t)clamp((int)og->xt_leak + d * 4, 0, 100);
-            } else {
+            } else if (stage_para_sub == 3u) {
                 if (i == 0) og->od_treb = (uint8_t)clamp((int)og->od_treb + d, 0, 10);
                 else if (i == 1) og->rot_slow_dhz = (uint8_t)clamp((int)og->rot_slow_dhz + d, 3, 60);
                 else if (i == 2) og->rot_fast_dhz = (uint8_t)clamp((int)og->rot_fast_dhz + d * 2, 40, 100);
             }
+            /* stage_para_sub == 4u (CHARACTER): K6/K7/K8 intentionally blank, see k2[] above */
             ui.active = 4 + i;
             ui.full = 1;
             continue;
@@ -2691,7 +2710,7 @@ static void input(void)
     if (down & (1u << B_EDIT)) {
         if (ui.page == PG_PARA) {
             uint8_t nsub = (stage_pad_mode == 1u) ? 2u :
-                           (stage_mix.slot[0].eng == ENG_ORGAN) ? 4u :
+                           (stage_mix.slot[0].eng == ENG_ORGAN) ? 5u :
                            (stage_mix.slot[0].eng == ENG_FM) ? 4u :
                            (stage_mix.slot[0].eng == ENG_VA) ? 4u :
                            (stage_mix.slot[0].eng == ENG_EP) ? 3u : 1u;
@@ -3220,7 +3239,7 @@ static void draw_page(void)
                 k2[2].label = "leak";
                 if (og->xt_leak == 0) cat_s(k2[2].value, "OFF"); else pct_text(k2[2].value, og->xt_leak);
                 k2[2].amt = og->xt_leak / 100.0f;
-            } else {
+            } else if (stage_para_sub == 3u) {
                 int ot = (int)og->od_treb - 5;
                 int rs = (int)og->rot_slow_dhz, rf = (int)og->rot_fast_dhz;
                 char nb[8];

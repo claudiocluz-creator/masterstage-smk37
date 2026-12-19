@@ -184,21 +184,6 @@ static void ms_draw_knob_strip(const knob_t *k, int active)
     }
 }
 
-/* Same bottom 4-knob strip, but for the K5(MASTER)+K6+K7+K8 PARA screens: k2[0..2] are the three
- * K6/K7/K8-edited parameters and k2[3] is the K5 MASTER hardware-pot readout (see app.c, plat.h's
- * "K5 = MASTER, K6..K8 = SELECT, ALGORITHM, PRESETS"). b043: the panel's physical order is K5, K6,
- * K7, K8 left to right, so MASTER is drawn first (box 0) and the three params follow in boxes 1-3 --
- * previously MASTER was drawn last (box 3), under the physical K8 knob, which never moved it. */
-static void ms_draw_knob_strip_master_first(const knob_t *k2, int active_param)
-{
-    knob_t ordered[4];
-    ordered[0] = k2[3];
-    ordered[1] = k2[0];
-    ordered[2] = k2[1];
-    ordered[3] = k2[2];
-    ms_draw_knob_strip(ordered, active_param < 0 ? -1 : active_param + 1);
-}
-
 /* Top bar shared across all native screens (y = 0..27) */
 static void ms_draw_topbar(const char *badge, uint16_t badge_col, const char *title, int bpm, int running,
                            const char *toast0, const char *toast1)
@@ -373,13 +358,15 @@ static void ms_page_cb(void)
                 ms_text_c(px + 27, py + 10, &FONT_T, buf, sel ? MS_BG : MS_TXT);
             }
         } else if (eng == ENG_ORGAN) {
-            /* 2x4 8-Knob Organ Layout (Option 3: K1..K4 top row, K5 MASTER + K6..K8 bottom row)
+            /* 2x4 8-Knob Organ Layout (Option 3: K1..K4 top row, K6..K8 + MASTER bottom row --
+             * project convention keeps MASTER drawn in box 8/rightmost on every engine's screen,
+             * even though the hardware pot it reads is physically K5)
              * + live 9-Drawbar mini-bargraph always visible at top! */
-            static const char *const ORGSUB[4] = {
-                "1/4 DRAW 1-7", "2/4 DB8-9+B3", "3/4 PRE+LESL", "4/4 DRIVE+ROT"
+            static const char *const ORGSUB[5] = {
+                "1/5 DRAW 1-7", "2/5 DB8-9+B3", "3/5 PRE+LESL", "4/5 DRIVE+ROT", "5/5 CHARACTER"
             };
             const organ_params_t *p = &mix->slot[0].u.organ.p;
-            int sub = (ms_ui.para_sub >= 0 && ms_ui.para_sub < 4) ? ms_ui.para_sub : 0;
+            int sub = (ms_ui.para_sub >= 0 && ms_ui.para_sub < 5) ? ms_ui.para_sub : 0;
             ms_draw_topbar("ORGAN", MS_ORANGE, ORGSUB[sub],
                            ms_ui.bpm, ms_ui.beat_pulse, ms_ui.toast0, ms_ui.toast1);
             /* Live 9-Drawbar mini-visor (y = 31..86) */
@@ -404,8 +391,8 @@ static void ms_page_cb(void)
                 ms_text_c(qx + 27, 118, &FONT_S, ms_ui.k[i].value, MS_TXT);
                 ms_bar_h(qx + 5, 148, 45, 5, pct, FCOL[i]);
             }
-            /* Bottom Row: K5 MASTER + K6..K8 (y = 170..238) via ms_draw_knob_strip_master_first */
-            ms_draw_knob_strip_master_first(ms_ui.k2, ms_ui.active >= 4 ? ms_ui.active - 4 : -1);
+            /* Bottom Row: K6..K8 + MASTER (y = 170..238) -- MASTER always box 8/rightmost */
+            ms_draw_knob_strip(ms_ui.k2, ms_ui.active >= 4 ? ms_ui.active - 4 : -1);
         } else if (eng == ENG_VA || eng == ENG_FM || eng == ENG_SAMPLER || eng == ENG_EP) {
             /* Unified Modern 2x4 8-Knob Layout for VA (4p), FM (4p), Multi-Sampler (1p), Physical EP (2p) */
             if (eng == ENG_VA) {
@@ -495,8 +482,8 @@ static void ms_page_cb(void)
                 ms_text_c(qx + 27, 118, &FONT_S, ms_ui.k[i].value, MS_TXT);
                 ms_bar_h(qx + 5, 148, 45, 5, pct, FCOL[i]);
             }
-            /* Bottom Row: K5 MASTER + K6..K8 (y = 170..238) */
-            ms_draw_knob_strip_master_first(ms_ui.k2, ms_ui.active >= 4 ? ms_ui.active - 4 : -1);
+            /* Bottom Row: K6..K8 + MASTER (y = 170..238) -- MASTER always box 8/rightmost */
+            ms_draw_knob_strip(ms_ui.k2, ms_ui.active >= 4 ? ms_ui.active - 4 : -1);
         }
     } else if (ms_ui.page == PG_FX) {
         static const char *const MODN[4] = {"OFF", "TREM", "PAN", "PHAS"};
