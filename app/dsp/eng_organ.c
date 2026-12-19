@@ -345,6 +345,7 @@ void organ_init(organ_state_t *o)
     o->glue_amt     = 100u;    /* 6550 Tube + Iron Transformer glue depth (100 = full, unchanged default) */
     o->lim_amt      = 100u;    /* Stage 6 peak limiter depth (100 = full, unchanged default) */
     o->leslie_depth = 100u;    /* Stage 3 Leslie crossover+formant+delay wet amount (100 = full, unchanged default) */
+    o->air_amt      = 5u;      /* AIR upper-mid/air shelf @ ~5 kHz (5 = flat, unchanged default) */
     o->horn_spd     = 7 * 311653;
     o->bass_spd     = 7 * 267131;
     o->horn_dl      = org_rot_dl[0];
@@ -751,6 +752,8 @@ void organ_render_block(organ_state_t *o, int32_t *outL, int32_t *outR, int32_t 
         float glue_scale = (float)(o->glue_amt > 100u ? 100u : o->glue_amt) * 0.01f;
         float lim_scale  = (float)(o->lim_amt  > 100u ? 100u : o->lim_amt)  * 0.01f;
         float lesl_scale = (float)(o->leslie_depth > 100u ? 100u : o->leslie_depth) * 0.01f;
+        /* AIR shelf gain: 0 = -0.8x cut (closed), 5 = 1.0x flat (unchanged default), 10 = 1.8x boost (open) */
+        float air_gain = 1.0f + ((float)(o->air_amt > 10u ? 10u : o->air_amt) - 5.0f) * 0.16f;
         int is_jcm     = (o->od_type != 0u);
         float cv_tgt, cv_cur, cv_step;
 
@@ -981,6 +984,18 @@ void organ_render_block(organ_state_t *o, int32_t *outL, int32_t *outR, int32_t 
             } else {
                 o->tape_lp_l = l;
                 o->tape_lp_r = r;
+            }
+
+            /* Stage 5b: AIR upper-mid/air shelf (~5 kHz corner), stereo -- opens or closes the
+             * brightness/"air" sensation above the shelf; 5 = flat (default, unchanged sound). */
+            {
+                float high_l, high_r;
+                o->air_lp_l += (l - o->air_lp_l) * 0.5095f;
+                o->air_lp_r += (r - o->air_lp_r) * 0.5095f;
+                high_l = l - o->air_lp_l;
+                high_r = r - o->air_lp_r;
+                l = o->air_lp_l + high_l * air_gain;
+                r = o->air_lp_r + high_r * air_gain;
             }
 
             /* Stage 6: Transparent Stereo Envelope Peak Limiter (-1.2 dBFS ceiling, 0% hard-clip, ~80 ms release).

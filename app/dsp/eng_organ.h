@@ -102,6 +102,7 @@ typedef struct {
     float          grit_lp_l, grit_lp_r;       /* 4 kHz LPF state for the 1.5-4 kHz band */
     float          tape_lp_l;               /* Post-Leslie magnetic tape silky roll-off L */
     float          tape_lp_r;               /* Post-Leslie magnetic tape silky roll-off R */
+    float          air_lp_l, air_lp_r;      /* AIR shelf state (5 kHz corner), stereo, runs right after TAPE */
     float          out_lim;                 /* Transparent stereo envelope peak limiter gain (0..1) */
     float          horn_dl;                 /* per-sample smoothed horn Doppler delay L */
     float          horn_dr;                 /* per-sample smoothed horn Doppler delay R */
@@ -135,6 +136,7 @@ typedef struct {
     uint8_t        glue_amt;                /* 0..100 always-on 6550 Tube + Iron Transformer glue depth (default 100) */
     uint8_t        lim_amt;                 /* 0..100 Stage 6 transparent peak limiter depth (default 100) */
     uint8_t        leslie_depth;            /* 0..100 Stage 3 Leslie crossover+formant+delay wet amount (default 100) */
+    uint8_t        air_amt;                 /* 0..10 AIR upper-mid/air shelf @ ~5 kHz, 5 = flat (default 5) */
 } organ_state_t;
 
 #define ORG_NPRESETS   8

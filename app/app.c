@@ -2496,7 +2496,7 @@ static void cc_controls(uint32_t now)
             } else if (stage_para_sub == 2u) {
                 if (i == 0) og->xt_leak = (uint8_t)clamp((int)og->xt_leak + d * 4, 0, 100);
                 else if (i == 1) og->glue_amt = (uint8_t)clamp((int)og->glue_amt + d * 4, 0, 100);
-                /* i == 2 (K7): intentionally spare */
+                else if (i == 2) og->air_amt = (uint8_t)clamp((int)og->air_amt + d, 0, 10);
             } else if (stage_para_sub == 3u) {
                 if (i == 0) og->rot_width = (uint8_t)clamp((int)og->rot_width + d * 4, 0, 100);
                 else if (i == 1) og->cv_mode = (uint8_t)clamp((int)og->cv_mode + d, 0, 6);
@@ -3236,6 +3236,12 @@ static void draw_page(void)
                 k2[1].label = "glue";
                 if (og->glue_amt == 0) cat_s(k2[1].value, "OFF"); else pct_text(k2[1].value, og->glue_amt);
                 k2[1].amt = og->glue_amt / 100.0f;
+                { int ar = (int)og->air_amt - 5;
+                  char nb[8];
+                  k2[2].label = "air";
+                  if (ar > 0) cat_s(k2[2].value, "+");
+                  itoa_s(ar, nb); cat_s(k2[2].value, nb);
+                  k2[2].amt = og->air_amt / 10.0f; }
             } else if (stage_para_sub == 3u) {
                 int cvm = og->cv_mode > 6 ? 6 : (int)og->cv_mode;
                 k2[0].label = "width";
