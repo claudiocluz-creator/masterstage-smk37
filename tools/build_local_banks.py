@@ -4,7 +4,7 @@ Local-only SF2 -> 2-Layer Mixed-Rate MSB1 Flash Bank Converter (Option A: ~206 K
 Converts user's local SoundFonts into C header arrays inside app/dsp/local_banks/ (gitignored):
   1. NORD PIANO 5          (~82 KB, 7 zones x 2 layers: mp 16 kHz + ff 22-30 kHz hybrid, 40/60 body-retention)
   2. NORD GRAND 1 (Stg 2)  (~82 KB, 7 zones x 2 layers: mp 16 kHz + ff 22-30 kHz hybrid, 40/60 body-retention)
-  3. BULLDOG METALEIRA     (~42 KB, 6 zones x 2 layers: body 1..126 + bright/ff 127)
+  3. STEREO BRASS ENS      (~64 KB, 16 zones x 2 layers: mp 16 kHz + hybrid HD, full keyboard coverage)
 """
 import os, struct, zipfile, math
 import numpy as np
@@ -433,11 +433,12 @@ def main():
     b_ng1 = build_msb1_2layer('NORD GRAND 1', z_ng1, [33, 45, 54, 62, 70, 79, 91], 50, 110, 170 * 1024, is_brass=False)
     write_c_header(os.path.join(out_dir, 'nord_grand1_bank.h'), 'LOCAL_NORD_G1', b_ng1)
 
-    z_met = parse_sf2_zones(open(os.path.join(dl, 'Bulldog Metaleira.sf2'), 'rb').read())
-    b_met = build_msb1_2layer('METALEIRA', z_met, [60, 65, 69, 74, 79, 84], 80, 127, 42 * 1024, is_brass=True)
-    write_c_header(os.path.join(out_dir, 'metaleira_bank.h'), 'LOCAL_METALEIRA', b_met)
+    z_brs = parse_sf2_zones(open(os.path.join(dl, 'Stereo_Brass_Ens.sf2'), 'rb').read())
+    b_brs = build_msb1_2layer('BRASS ENS', z_brs,
+        [36, 39, 42, 45, 48, 51, 54, 57, 60, 63, 66, 69, 72, 75, 78, 81], 80, 127, 64 * 1024, is_brass=True)
+    write_c_header(os.path.join(out_dir, 'brass_ens_bank.h'), 'LOCAL_BRASS_ENS', b_brs)
 
-    tot = len(b_np5) + len(b_ng1) + len(b_met)
+    tot = len(b_np5) + len(b_ng1) + len(b_brs)
     print(f'TOTAL 3 local Flash banks: {tot} B ({tot/1024:.1f} KB)')
 
 if __name__ == '__main__':

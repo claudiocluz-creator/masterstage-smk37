@@ -15,7 +15,7 @@
 #define MS_LOCAL_BANKS 1
 #include "dsp/local_banks/nord_piano5_bank.h"
 #include "dsp/local_banks/nord_grand1_bank.h"
-#include "dsp/local_banks/metaleira_bank.h"
+#include "dsp/local_banks/brass_ens_bank.h"
 #else
 #define MS_LOCAL_BANKS 0
 #endif
@@ -426,11 +426,11 @@ static void jack_poll(void)
 static void stage_apply_piano_voicing(int idx)
 {
 #if MS_LOCAL_BANKS
-    /* 0: Nord Piano 5, 1: Nord Stage 2 Grand 1, 2: Bulldog Metaleira (Brass), 3: SD / USB RAM */
+    /* 0: Nord Piano 5, 1: Nord Stage 2 Grand 1, 2: Stereo Brass Ensemble, 3: SD / USB RAM */
     static const int8_t EQ_VOICING[4][4] = {
         {  1,  0,  1,  1 }, /* 0: Nord Piano 5 (warm & balanced) */
         {  0,  0,  2,  2 }, /* 1: Nord Grand 1 (brighter stage grand) */
-        {  1,  1,  2,  1 }, /* 2: Bulldog Metaleira (punchy brass) */
+        {  1,  1,  2,  1 }, /* 2: Stereo Brass Ensemble (punchy brass) */
         {  0,  0,  0,  0 }, /* 3: SD / USB RAM (flat neutral) */
     };
     static const uint8_t BRILL_V[4] = { 68, 76, 84, 65 };
@@ -935,10 +935,10 @@ void app_init(void)
 #endif
 #if SMK_NATIVE_STAGE
 #if MS_LOCAL_BANKS
-        /* SMK-37 Pro Local 3-Bank Flash Pack (Nord Piano 5 + Nord Grand 1 + Metaleira; M1_BANK dead-stripped!) */
+        /* SMK-37 Pro Local 3-Bank Flash Pack (Nord Piano 5 + Nord Grand 1 + Brass Ens; M1_BANK dead-stripped!) */
         (void)ms_bank_open(&local_ms[0], LOCAL_NORD_P5_DATA, (uint32_t)sizeof(LOCAL_NORD_P5_DATA));
         (void)ms_bank_open(&local_ms[1], LOCAL_NORD_G1_DATA, (uint32_t)sizeof(LOCAL_NORD_G1_DATA));
-        (void)ms_bank_open(&local_ms[2], LOCAL_METALEIRA_DATA, (uint32_t)sizeof(LOCAL_METALEIRA_DATA));
+        (void)ms_bank_open(&local_ms[2], LOCAL_BRASS_ENS_DATA, (uint32_t)sizeof(LOCAL_BRASS_ENS_DATA));
         (void)sd_loader_init(&sd_ld, LOCAL_NORD_P5_DATA, (uint32_t)sizeof(LOCAL_NORD_P5_DATA));
         (void)sd_loader_load_bank(&sd_ld, 0u, "/BANKS/PIANO.MSB", 1, plat_yield);
         mb = sd_loader_bank(&sd_ld, 0u);
@@ -1270,7 +1270,7 @@ static void knobs_of(int page, knob_t *k)
             else if (e == ENG_VA) cat_s(k[1].value, va_preset_name(pi));
             else if (e == ENG_EP) cat_s(k[1].value, ep_preset_name(pi));
 #if MS_LOCAL_BANKS
-            else cat_s(k[1].value, pi == 1 ? "Nord G1" : pi == 2 ? "Metaleira" : pi == 3 ? "SD / RAM" : "Nord P5");
+            else cat_s(k[1].value, pi == 1 ? "Nord G1" : pi == 2 ? "Brass Ens" : pi == 3 ? "SD / RAM" : "Nord P5");
 #else
             else cat_s(k[1].value, pi == 1 ? "Bright" : pi == 2 ? "M1 Piano" : pi == 3 ? "Felt" : "Concert");
 #endif
@@ -2065,7 +2065,7 @@ static void lights(uint32_t pads_held)
             }
         } else if (stage_pad_mode == 0u && stage_mix.slot[0].eng == ENG_SAMPLER && p < 4) {
             int sel = (p == (int)stage_preset_idx[ENG_SAMPLER]);
-            if (p == 2) { /* Metaleira Brass: warm gold/orange */
+            if (p == 2) { /* Brass Ens: warm gold/orange */
                 r = held ? 255 : sel ? 255 : 85;
                 g = held ? 235 : sel ? 165 : 42;
                 b = held ? 180 : sel ? 30  : 6;
@@ -2249,7 +2249,7 @@ static void pads_input(void)
             } else if (stage_pad_mode == 0u && stage_mix.slot[0].eng == ENG_SAMPLER && p < 4) {
                 static const char *const SMP_PAD_LBL[4] = {
 #if MS_LOCAL_BANKS
-                    "NORD PIANO 5", "NORD GRAND 1", "METALEIRA", "SD / USB RAM"
+                    "NORD PIANO 5", "NORD GRAND 1", "BRASS ENS", "SD / USB RAM"
 #else
                     "CONCERT", "BRIGHT", "M1 PIANO", "FELT"
 #endif
