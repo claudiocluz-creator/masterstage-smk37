@@ -659,6 +659,45 @@
           <div id="smpStatus" style="font-size:12px;color:var(--dim);margin-top:5px;">Pronto para converter .SF2 ou .WAV em Block-ADPCM MSB1.</div>
         </div>
       </div>
+
+      <div class="card">
+        <h2>3 · Edição ao Vivo (USB-MIDI)</h2>
+        <div class="row"><label>Tom (Tone)</label>
+          <select id="smpTone">
+            <option value="0">Concert</option>
+            <option value="1">Studio</option>
+            <option value="2">Vintage</option>
+            <option value="3">Jazz</option>
+          </select>
+        </div>
+        <div class="row"><label>Brilho (Brill)</label>
+          <input type="range" id="smpBrill" min="0" max="100" value="50"><span class="val" id="smpBrillV">50</span>
+        </div>
+        <div class="row"><label>Pad Nível</label>
+          <input type="range" id="smpPadLv" min="0" max="100" value="0"><span class="val" id="smpPadLvV">0</span>
+        </div>
+        <div class="row"><label>Pad Brilho</label>
+          <input type="range" id="smpPadBr" min="0" max="100" value="50"><span class="val" id="smpPadBrV">50</span>
+        </div>
+        <div class="row"><label>Curva de Velocidade</label>
+          <select id="smpCurve">
+            <option value="0">Soft</option>
+            <option value="1" selected>Norm</option>
+            <option value="2">Hard</option>
+            <option value="3">Fix</option>
+          </select>
+        </div>
+        <div class="row" style="margin-top:10px;border-top:1px solid var(--border);padding-top:10px;">
+          <label><input type="checkbox" id="smpCfOn"> Cutoff Dinâmico (fecha com o tempo)</label>
+        </div>
+        <div class="row"><label>Começa em (ms)</label>
+          <input type="range" id="smpCfAt" min="0" max="6000" step="50" value="400"><span class="val" id="smpCfAtV">400</span>
+        </div>
+        <div class="row"><label>Tempo de Fechar (ms)</label>
+          <input type="range" id="smpCfTm" min="50" max="8000" step="50" value="1500"><span class="val" id="smpCfTmV">1500</span>
+        </div>
+        <div style="font-size:12px;color:var(--dim);margin-top:5px;">Envia em tempo real via USB-MIDI (cmd 0x69); ao abrir esta aba com o pedal conectado, os valores atuais do pedal são lidos automaticamente (cmd 0x6A).</div>
+      </div>
     </div>
   </section>
 
@@ -789,7 +828,24 @@ function sendSysEx(cmd, slot, payload = []) {
 
 function onMidiMsg(ev) {
   const d = ev.data;
-  if (d[0] !== 0xF0 || d[1] !== MFR || d[2] !== DEV) return;
+  if (d[0] !== 0xF0 || d[1] !== 0x7D) return;
+  if (d[2] === 0x4D && d[3] === 0x53) {
+    if (d[4] === 0x6B && d.length >= 16) {
+      $('smpTone').value = d[5];
+      $('smpBrill').value = d[6]; $('smpBrillV').textContent = d[6];
+      $('smpPadLv').value = d[7]; $('smpPadLvV').textContent = d[7];
+      $('smpPadBr').value = d[8]; $('smpPadBrV').textContent = d[8];
+      $('smpCurve').value = d[9];
+      $('smpCfOn').checked = !!d[10];
+      const cfAt = (d[11] & 0x7F) | ((d[12] & 0x7F) << 7);
+      const cfTm = (d[13] & 0x7F) | ((d[14] & 0x7F) << 7);
+      $('smpCfAt').value = cfAt; $('smpCfAtV').textContent = cfAt;
+      $('smpCfTm').value = cfTm; $('smpCfTmV').textContent = cfTm;
+      log(`RX Sampler Live: tone=${d[5]} brill=${d[6]} padLv=${d[7]} padBr=${d[8]} curve=${d[9]} cfOn=${d[10]} cfAt=${cfAt} cfTm=${cfTm}`);
+    }
+    return;
+  }
+  if (d[2] !== DEV) return;
   const cmd = d[3];
   if (cmd === 0x81) {
     const fwName = d.length >= 22 ? String.fromCharCode(...d.slice(9, 21)).trim() : 'Master Stage';
@@ -946,6 +1002,7 @@ function initUI() {
     document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
     document.querySelectorAll('.pane').forEach(p => p.classList.remove('active'));
     btn.classList.add('active'); $(`pane-${btn.dataset.tab}`).classList.add('active');
+    if (btn.dataset.tab === 'sampler' && midiOut) midiOut.send([0xF0, 0x7D, 0x4D, 0x53, 0x6A, 0xF7]);
   });
 
   // Bidirectional sync between OSC sliders and VA Oscillator Mixer
@@ -1493,6 +1550,23 @@ $('smpRel').oninput = () => {
     midiOut.send([0xF0, 0x7D, 0x4D, 0x53, 0x64, a & 0x7F, (a >> 7) & 0x7F, r & 0x7F, (r >> 7) & 0x7F, 0xF7]);
   }
 };
+
+function sendSamplerLive() {
+  if (!midiOut) return;
+  const tone = +$('smpTone').value, brill = +$('smpBrill').value;
+  const padLv = +$('smpPadLv').value, padBr = +$('smpPadBr').value, curve = +$('smpCurve').value;
+  const cfOn = $('smpCfOn').checked ? 1 : 0;
+  const cfAt = +$('smpCfAt').value, cfTm = +$('smpCfTm').value;
+  midiOut.send([0xF0, 0x7D, 0x4D, 0x53, 0x69, tone, brill, padLv, padBr, curve, cfOn,
+                cfAt & 0x7F, (cfAt >> 7) & 0x7F, cfTm & 0x7F, (cfTm >> 7) & 0x7F, 0xF7]);
+}
+$('smpTone').onchange = sendSamplerLive;
+$('smpCurve').onchange = sendSamplerLive;
+$('smpCfOn').onchange = sendSamplerLive;
+[['smpBrill', 'smpBrillV'], ['smpPadLv', 'smpPadLvV'], ['smpPadBr', 'smpPadBrV'],
+ ['smpCfAt', 'smpCfAtV'], ['smpCfTm', 'smpCfTmV']].forEach(([id, vid]) => {
+  $(id).oninput = () => { $(vid).textContent = $(id).value; sendSamplerLive(); };
+});
 
 $('btnSmpBuildDL').onclick = () => {
   try {

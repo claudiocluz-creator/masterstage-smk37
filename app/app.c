@@ -802,6 +802,30 @@ int app_sysex(const uint8_t *p, uint32_t n)
             }
             plat_sysex_send(ack, 7u);
             return 1;
+        } else if (cmd == 0x69u && n >= 16u) {
+            /* Live Sampler Tone/Brill/Pad/Curve/Cutoff-Env update: p[5..14] =
+             * tone, brill, pad_lv, pad_br, curve, cf_on, cf_start_lo, cf_start_hi, cf_time_lo, cf_time_hi */
+            set.tone     = (uint8_t)clamp((int)(p[5] & 0x7Fu), 0, 3);
+            set.brill    = (uint8_t)clamp((int)(p[6] & 0x7Fu), 0, 100);
+            set.layer    = (uint8_t)clamp((int)(p[7] & 0x7Fu), 0, 100);
+            set.lay_tone = (uint8_t)clamp((int)(p[8] & 0x7Fu), 0, 100);
+            set.curve    = (uint8_t)clamp((int)(p[9] & 0x7Fu), 0, 3);
+            changed();
+            stage_cf_on = (uint8_t)(p[10] ? 1u : 0u);
+            stage_cf_start_ms = (uint16_t)clamp((int)(p[11] & 0x7Fu) | ((int)(p[12] & 0x7Fu) << 7), 0, 6000);
+            stage_cf_time_ms  = (uint16_t)clamp((int)(p[13] & 0x7Fu) | ((int)(p[14] & 0x7Fu) << 7), 50, 8000);
+            erk_set_cutoff_env(stage_cf_on, (int)stage_cf_start_ms, (int)stage_cf_time_ms);
+            syx_ui_dirty = 1u;
+            return 1;
+        } else if (cmd == 0x6Au && n >= 6u) {
+            /* Live Sampler params GET -> reply 0x6B with the same 10-byte payload as 0x69 */
+            uint8_t ack[16] = {0xF0u, 0x7Du, 0x4Du, 0x53u, 0x6Bu,
+                                set.tone, set.brill, set.layer, set.lay_tone, set.curve, stage_cf_on,
+                                (uint8_t)(stage_cf_start_ms & 0x7Fu), (uint8_t)((stage_cf_start_ms >> 7) & 0x7Fu),
+                                (uint8_t)(stage_cf_time_ms & 0x7Fu), (uint8_t)((stage_cf_time_ms >> 7) & 0x7Fu),
+                                0xF7u};
+            plat_sysex_send(ack, 16u);
+            return 1;
         }
     }
     int rc = stage_sysex_handle(p, n, &stage_mix, &stage_fx, &stage_fmdrum, &stage_upatches, &stage_setlist,
