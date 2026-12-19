@@ -329,7 +329,7 @@ void organ_init(organ_state_t *o)
     o->click_rng    = 0x1955B377u;
     o->rot_slow_dhz = 7u;      /* Authentic Leslie 122 Chorale Slow = 0.7 Hz (~42 RPM) */
     o->rot_fast_dhz = 65u;     /* Authentic Leslie 122 Tremolo Fast = 6.5 Hz (390 RPM) */
-    o->pre_glue     = 15u;     /* AO-28 Pre-Leslie Warmth 100-750 Hz (0..100, 15 = tight/cutting default) */
+    o->pre_glue     = 15u;     /* WOOD post-cabinet warmth, 250-850 Hz (0..100, 15 = tight/cutting default) */
     o->cab_tone     = 62u;     /* Additive Woody Cab 750-5500 Hz projection */
     o->cab_body     = 45u;     /* 15-inch woody cabinet body (<285 Hz) */
     o->tape_warm    = 90u;     /* Post-Leslie Tape (0=closed ~2.6 kHz .. 100=wide open) */
@@ -729,7 +729,7 @@ void organ_render_block(organ_state_t *o, int32_t *outL, int32_t *outR, int32_t 
             1.1749f, 1.3804f, 1.6218f, 1.9055f, 2.2387f, 2.6303f
         };
         float ao_amt   = (float)(o->pre_glue > 100u ? 100u : o->pre_glue) * 0.01f;
-        float ao_comp  = 1.0f / (1.0f + 0.504f * ao_amt); /* b049: tracks the +100% further WOODY impact below */
+        float ao_comp  = 1.0f / (1.0f + 0.504f * ao_amt); /* tracks the WOOD stage's output gain below */
         /* Inverted TAPE: 100 = wide open (bypass), 0 = warm closed roll-off (~2.6 kHz) */
         float tape_amt = (float)(100u - (o->tape_warm > 100u ? 100u : o->tape_warm)) * 0.01f;
         /* b045: +40% TAPE impact, floor-clamped so the one-pole LP coefficient never goes <= 0 */
@@ -793,35 +793,24 @@ void organ_render_block(organ_state_t *o, int32_t *outL, int32_t *outR, int32_t 
             /* Stage 1: Clean float scale with +3 dB transient headroom so Percussion pops near 0 dBFS cleanly */
             x *= 1220.0f;
 
-            /* Stage 1b: WOODY Pre-Leslie Tube Warmth (100-750 Hz body + H2 harmonics up to ~2.3 kHz) --
-             * modeled on the real Hammond AO-28 tube preamp box; renamed b049 since this low-mid body
-             * + even-harmonic boost is literally what reads as "woody"/analog, and its depth was
-             * doubled on top of b045's +40% so the knob is clearly audible across its whole range. */
-            if (ao_amt > 0.0f) {
-                float xn = x * (1.0f / 12288.0f);
-                float ao_hp, h2_raw, h2_ac;
-                o->ao_hp_lp += (xn - o->ao_hp_lp) * 0.014147f;    /* 100 Hz HPF corner */
-                ao_hp = xn - o->ao_hp_lp;
-                o->ao_lp += (ao_hp - o->ao_lp) * 0.101346f;       /* 750 Hz LPF corner */
-                h2_raw = o->ao_lp * o->ao_lp * 0.44f;             /* b049: +100% H2, spans ~200 Hz .. 2.3 kHz */
-                h2_ac  = h2_raw - o->ao_dc_x + 0.9974f * o->ao_dc_y; /* 18 Hz DC block */
-                o->ao_dc_x = h2_raw;
-                o->ao_dc_y = h2_ac;
-                x = (x + (o->ao_lp * 0.672f + h2_ac * 0.952f) * (12288.0f * ao_amt)) * ao_comp; /* b049: +100% */
+            /* Stage 2a: Soft "glue" preamp -- always runs now (independent of DRIVE), giving a gentle
+             * pre-compression/cohesion feel before the chosen AMP/DRIVE stage. Previously this
+             * alternated with AMP/DRIVE (only ran when drive=0); decoupled per user request so the
+             * two no longer fight for the same slot. */
+            {
+                float u = x * (1.0f / 11000.0f);
+                float ub = u + 0.07f;
+                float t = ub / (1.0f + 0.22f * org_abs_f(ub)) - 0.068927f; /* b039: 6550 + transformer glue */
+                float glued = t * 11000.0f;
+                x = x + (glued - x) * glue_scale; /* Character screen: 0 = bypass, 100 = unchanged default */
             }
 
-            /* Stage 2: 2x-Oversampled Overdrive (Leslie 122 or Marshall Major 200W) + 3-Band Tone Stack.
-             * Even at DRIVE = 0, run subtle always-on Clean 6550 Tube + Iron Transformer glue for chord cohesion! */
+            /* Stage 2b: 2x-Oversampled Overdrive (Leslie 122 or Marshall Major 200W) + 3-Band Tone Stack */
             if (drv > 0) {
                 float sat = organ_overdrive_2x(o, x, drv_pre, drv_out, ts_bass, ts_mid, ts_treb, is_jcm);
                 x = x + (sat - x) * drv_wet;
             } else {
-                float u = x * (1.0f / 11000.0f);
-                float ub = u + 0.07f;
-                float t = ub / (1.0f + 0.22f * org_abs_f(ub)) - 0.068927f; /* b039: stronger 6550 + transformer glue */
-                float glued = t * 11000.0f;
-                x = x + (glued - x) * glue_scale; /* Character screen: 0 = bypass, 100 = unchanged default */
-                o->od_prev_x = x * (1.0f / 8192.0f);
+                o->od_prev_x = x * (1.0f / 8192.0f); /* keeps the 2x upsampler's history warm for next time */
             }
 
             /* Stage 3: True 2-Pole Leslie 122 Crossover (225 Hz 15" Drum LP + 720 Hz Jensen V21 Horn HP).
@@ -908,6 +897,29 @@ void organ_render_block(organ_state_t *o, int32_t *outL, int32_t *outR, int32_t 
             } else {
                 o->cab_lp_l = o->cab_lp2_l = o->cab_m1_l = o->cab_m2_l = o->cab_h1_l = o->cab_h2_l = 0.0f;
                 o->cab_lp_r = o->cab_lp2_r = o->cab_m1_r = o->cab_m2_r = o->cab_h1_r = o->cab_h2_r = 0.0f;
+            }
+
+            /* Stage 4c: WOOD Post-Cabinet Warmth (250-850 Hz body + H2 harmonics up to ~1.7 kHz), stereo --
+             * moved here (after CAB) per user request; modeled on the real Hammond AO-28 tube preamp box.
+             * Runs on L/R independently so the Leslie/cabinet stereo image carries through unchanged. */
+            if (ao_amt > 0.0f) {
+                float xnl = l * (1.0f / 12288.0f);
+                float xnr = r * (1.0f / 12288.0f);
+                float ao_hp_l, ao_hp_r, h2_raw_l, h2_raw_r, h2_ac_l, h2_ac_r;
+                o->ao_hp_lp_l += (xnl - o->ao_hp_lp_l) * 0.034992f; /* 250 Hz HPF corner */
+                o->ao_hp_lp_r += (xnr - o->ao_hp_lp_r) * 0.034992f;
+                ao_hp_l = xnl - o->ao_hp_lp_l;
+                ao_hp_r = xnr - o->ao_hp_lp_r;
+                o->ao_lp_l += (ao_hp_l - o->ao_lp_l) * 0.114059f; /* 850 Hz LPF corner */
+                o->ao_lp_r += (ao_hp_r - o->ao_lp_r) * 0.114059f;
+                h2_raw_l = o->ao_lp_l * o->ao_lp_l * 0.44f;
+                h2_raw_r = o->ao_lp_r * o->ao_lp_r * 0.44f;
+                h2_ac_l = h2_raw_l - o->ao_dc_x_l + 0.9974f * o->ao_dc_y_l; /* 18 Hz DC block */
+                h2_ac_r = h2_raw_r - o->ao_dc_x_r + 0.9974f * o->ao_dc_y_r;
+                o->ao_dc_x_l = h2_raw_l; o->ao_dc_y_l = h2_ac_l;
+                o->ao_dc_x_r = h2_raw_r; o->ao_dc_y_r = h2_ac_r;
+                l = (l + (o->ao_lp_l * 0.672f + h2_ac_l * 0.952f) * (12288.0f * ao_amt)) * ao_comp;
+                r = (r + (o->ao_lp_r * 0.672f + h2_ac_r * 0.952f) * (12288.0f * ao_amt)) * ao_comp;
             }
 
             /* Stage 4a: Stereo Close-Mic Cabinet/Room Early Reflections (9.3 / 13.7 / 17.9 / 22.1 ms) */

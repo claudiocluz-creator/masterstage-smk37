@@ -1322,9 +1322,9 @@ static void knobs_of(int page, knob_t *k)
                 cat_s(k[3].value, !p->perc_on ? "OFF" : p->perc_3rd ? "3RD" : "2ND");
                 k[3].n = 3; k[3].cur = !p->perc_on ? 0 : p->perc_3rd ? 2 : 1;
             } else if (stage_para_sub == 2u) {
-                /* 3/5 PRE+LESL: K1..K4 = BODY, WOODY, CAB, TAPE (low -> high!) */
+                /* 3/5 PRE+LESL: K1..K4 = BODY, WOOD, CAB, TAPE (WOOD now runs after CAB in the signal chain) */
                 k[0].label = "body"; pct_text(k[0].value, og->cab_body); k[0].amt = og->cab_body / 100.0f;
-                k[1].label = "woody";
+                k[1].label = "wood";
                 if (og->pre_glue == 0) cat_s(k[1].value, "OFF"); else pct_text(k[1].value, og->pre_glue);
                 k[1].amt = og->pre_glue / 100.0f;
                 k[2].label = "cab";
