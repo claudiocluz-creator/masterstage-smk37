@@ -259,8 +259,12 @@ def encode_adpcm(samples_i32, loop_start):
         s1, s2 = best_s1, best_s2
     return bytes(out), h1_loop, h2_loop
 
-def build_msb1_2layer(name, zones_all, target_roots, vel_lo_pick, vel_hi_pick, total_budget_bytes, is_brass=False):
-    """Build 2-layer mixed-rate MSB1 binary with body-retention dynamic mixer."""
+def build_msb1_2layer(name, zones_all, target_roots, vel_lo_pick, vel_hi_pick, total_budget_bytes, is_brass=False, zones_l0=None):
+    """Build 2-layer mixed-rate MSB1 binary with body-retention dynamic mixer.
+    zones_l0: optional separate SF2 zone pool for Layer 0 (body); defaults to zones_all (same source
+    as Layer 1) when omitted. Lets the warm/cheap body layer be pulled from a different recording
+    than the crisp top layer -- e.g. a different piano's low end mixed with this one's attack."""
+    zones_l0_src = zones_l0 if zones_l0 is not None else zones_all
     nz = len(target_roots)
     nl = 2
     key_min = 21 if not is_brass else 36
@@ -273,10 +277,11 @@ def build_msb1_2layer(name, zones_all, target_roots, vel_lo_pick, vel_hi_pick, t
     bytes_per_z0 = int((data_budget * 0.38) / nz)
     bytes_per_z1 = int((data_budget * 0.62) / nz)
 
-    def pick_zone(root_tgt, vel_tgt):
+    def pick_zone(root_tgt, vel_tgt, pool=None):
+        pool = zones_all if pool is None else pool
         best = None
         best_score = 1e9
-        for z in zones_all:
+        for z in pool:
             vmid = 0.5 * (z['vel_lo'] + z['vel_hi'])
             # Strong preference for matching velocity band, then closest pitch
             v_pen = 0.0 if (z['vel_lo'] <= vel_tgt <= z['vel_hi']) else abs(vmid - vel_tgt) * 2.0
@@ -293,7 +298,7 @@ def build_msb1_2layer(name, zones_all, target_roots, vel_lo_pick, vel_hi_pick, t
     data_buf = bytearray()
 
     for zi, r_tgt in enumerate(target_roots):
-        z0 = pick_zone(r_tgt, vel_lo_pick)
+        z0 = pick_zone(r_tgt, vel_lo_pick, zones_l0_src)
         z1 = pick_zone(r_tgt, vel_hi_pick)
         root_note = z0['root']
         # Mixed sample rates: Layer 0 = 16 kHz warm body; Layer 1 = Hybrid HD (18k lows, 24k mids, 30k highs)
@@ -425,7 +430,13 @@ def main():
 
     with zipfile.ZipFile(os.path.join(dl, 'NORD_PIANO_5.zip')) as z:
         z_np5 = parse_sf2_zones(z.read('NORD PIANO 5.sf2'))
-    b_np5 = build_msb1_2layer('NORD PIANO 5', z_np5, [33, 45, 54, 62, 70, 79, 91], 48, 112, 170 * 1024, is_brass=False)
+    # Layer 0 (16 kHz warm body) for Piano 1 is pulled from the LX5 Concert Piano instead of the
+    # Nord Piano 5 itself: LX5 has a real dedicated recording at every one of our 7 target roots
+    # (no pitch-shift needed), vs. Nord Piano 5's own already-reused zones.
+    with zipfile.ZipFile(os.path.join(dl, 'LX5_ConcertPiano_QRS.sf2.zip')) as z:
+        z_lx5 = parse_sf2_zones(z.read('LX5_ConcertPiano_QRS.sf2'))
+    b_np5 = build_msb1_2layer('NORD PIANO 5', z_np5, [33, 45, 54, 62, 70, 79, 91], 48, 112, 170 * 1024,
+        is_brass=False, zones_l0=z_lx5)
     write_c_header(os.path.join(out_dir, 'nord_piano5_bank.h'), 'LOCAL_NORD_P5', b_np5)
 
     with zipfile.ZipFile(os.path.join(dl, 'Nord_Stage_2_Grand_piano_1.zip')) as z:
