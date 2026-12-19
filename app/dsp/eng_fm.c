@@ -152,9 +152,9 @@ static uint16_t fm_kb_scale_q12(int key, uint8_t bp, uint8_t ld, uint8_t rd, uin
 
 static const char *const FM_PRESET_NAMES[FM_NPRESETS] = {
     "E.PIANO 1 ", "DYNO EP   ", "WURLI FM  ", "FM CLAV   ",
-    "DX BRASS 1", "BRASS STAB", "LATELY BAS", "SLAP BASS ",
-    "TUBULAR BL", "FM MARIMBA", "HARPSICHRD", "FM GUITAR ",
-    "FM LEAD   ", "WARM PAD  ", "GLASS PAD ", "FM ORGAN  "
+    "DX BRASS 1", "WARM BRASS", "LATELY BAS", "SLAP BASS ",
+    "TUBULAR BL", "FM MARIMBA", "DX7 VIBES ", "HEAVY LEAD",
+    "FM LEAD   ", "WARM PAD  ", "STRINGS PD", "FM ORGAN  "
 };
 
 const char *fm_preset_name(int preset_idx)
@@ -188,6 +188,26 @@ void fm_preset(fm_state_t *fm, int preset_idx)
     pt->env_rel    = 50u;
     pt->lfo_speed  = 32u;
     pt->lfo_wave   = 4u; /* Sine */
+    /* Reset Stage Performance Filter, Drive & Character Macros */
+    fm->cutoff       = 100u;
+    fm->reso         = 0u;
+    fm->filt_type    = 0u; /* LP12 */
+    fm->filt_env     = 0;
+    fm->filt_dec     = 45u;
+    fm->key_track    = 35u;
+    fm->drive        = (idx == 11) ? 28u : 0u; /* Heavy Lead gets warm bite */
+    fm->env_dec      = 50u;
+    fm->detune_amt   = (idx == 5) ? 18u : (idx == 14) ? 24u : 0u; /* Warm Brass & Strings Pd chorus */
+    fm->mod_ratio    = 0;
+    fm->dac_mode     = 0u;
+    fm->analog_drift = (idx == 5) ? 12u : (idx == 14) ? 15u : 0u;
+    fm->poly_mode    = 0u;
+    fm->glide        = 0u;
+    fm->flt_env_val  = 0.0f;
+    fm->flt_lp1[0] = fm->flt_lp1[1] = 0.0f;
+    fm->flt_bp1[0] = fm->flt_bp1[1] = 0.0f;
+    fm->flt_lp2[0] = fm->flt_lp2[1] = 0.0f;
+    fm->flt_bp2[0] = fm->flt_bp2[1] = 0.0f;
     if (idx == 13 || idx == 14) { pt->lfo_pmd = 0u; pt->lfo_amd = 0u; pt->key_sync = 0u; }
     for (i = 0; i < FM_NOPS; i++) {
         fm_op_set(&pt->op[i], 0, 1, 0, 95, 45, 25, 55, 99, 75, 0, 0);
@@ -242,14 +262,15 @@ void fm_preset(fm_state_t *fm, int preset_idx)
         fm_op_set(&pt->op[4], 85, 1,  0, 64, 45, 25, 60, 99, 85, 80, 2);
         fm_op_set(&pt->op[5], 82, 1,  0, 58, 40, 22, 58, 99, 72, 65, 5);
         break;
-    case 5: /* Synth Brass Stab */
-        pt->algorithm = 21; pt->feedback = 7;
-        fm_op_set(&pt->op[0], 99, 1,  0, 92, 52, 35, 68, 99, 86, 75, 3);
-        fm_op_set(&pt->op[1], 86, 1,  0, 88, 60, 42, 65, 99, 68, 45, 5);
-        fm_op_set(&pt->op[2], 94, 1,  4, 92, 52, 35, 68, 99, 85, 72, 3);
-        fm_op_set(&pt->op[3], 92, 1, -4, 92, 52, 35, 68, 99, 85, 72, 3);
-        fm_op_set(&pt->op[4], 88, 2,  0, 90, 56, 38, 65, 99, 75, 55, 4);
-        fm_op_set(&pt->op[5], 86, 1,  0, 85, 58, 40, 65, 99, 70, 50, 5);
+    case 5: /* Warm Brass (DX7 Brass 2 / 80s Pop & MPB fat analog brass) */
+        pt->algorithm = 21; pt->feedback = 5;
+        pt->spread = 45u;
+        fm_op_set(&pt->op[0], 99, 1,  0, 56, 38, 22, 48, 99, 92, 88, 2);
+        fm_op_set(&pt->op[1], 72, 1,  0, 48, 36, 20, 46, 99, 76, 66, 4);
+        fm_op_set(&pt->op[2], 94, 1,  4, 58, 38, 22, 48, 99, 90, 86, 2);
+        fm_op_set(&pt->op[3], 92, 1, -4, 54, 38, 22, 48, 99, 90, 86, 2);
+        fm_op_set(&pt->op[4], 86, 1,  2, 52, 36, 20, 46, 99, 84, 78, 2);
+        fm_op_set(&pt->op[5], 76, 1,  0, 46, 34, 20, 44, 99, 68, 58, 5);
         break;
     case 6: /* Lately / Solid Bass */
         pt->algorithm = 15; pt->feedback = 6;
@@ -287,23 +308,25 @@ void fm_preset(fm_state_t *fm, int preset_idx)
         fm_op_set(&pt->op[4], 76, 1, -1, 88, 40, 28, 50, 99, 52,  0, 2);
         fm_op_set(&pt->op[5], 52, 2,  0, 88, 56, 44, 56, 99, 22,  0, 4);
         break;
-    case 10: /* Harpsichord FM */
-        pt->algorithm = 4; pt->feedback = 5;
-        fm_op_set(&pt->op[0], 99, 1,  0, 88, 42, 30, 74, 99, 70,  0, 2);
-        fm_op_set(&pt->op[1], 78, 2,  0, 88, 50, 38, 72, 99, 56,  0, 3);
-        fm_op_set(&pt->op[2], 88, 2,  2, 88, 44, 32, 74, 99, 66,  0, 2);
-        fm_op_set(&pt->op[3], 74, 3,  0, 88, 54, 40, 72, 99, 48,  0, 4);
-        fm_op_set(&pt->op[4], 84, 1, -2, 88, 42, 30, 74, 99, 68,  0, 2);
-        fm_op_set(&pt->op[5], 72, 4,  0, 88, 56, 42, 72, 99, 44,  0, 4);
+    case 10: /* DX7 Vibes (Classic metallic mallet + gentle vibraphone tremolo, Oculos/Paralamas vibe!) */
+        pt->algorithm = 4; pt->feedback = 2;
+        pt->lfo_speed = 38u; pt->lfo_amd = 44u; pt->spread = 40u;
+        fm_op_set(&pt->op[0], 99, 1,  0, 94, 24, 14, 42, 99, 84,  0, 2);
+        fm_op_set(&pt->op[1], 74, 4,  0, 94, 52, 38, 52, 99, 26,  0, 5);
+        fm_op_set(&pt->op[2], 88, 1,  2, 94, 26, 16, 44, 99, 80,  0, 2);
+        fm_op_set(&pt->op[3], 68, 10, 1, 94, 64, 50, 58, 99, 10,  0, 6);
+        fm_op_set(&pt->op[4], 84, 1, -2, 94, 22, 12, 40, 99, 82,  0, 2);
+        fm_op_set(&pt->op[5], 58, 3,  0, 94, 46, 32, 50, 99, 32,  0, 5);
         break;
-    case 11: /* FM Acoustic Guitar */
-        pt->algorithm = 4; pt->feedback = 4;
-        fm_op_set(&pt->op[0], 99, 1,  0, 88, 36, 24, 56, 99, 74,  0, 2);
-        fm_op_set(&pt->op[1], 72, 1,  0, 88, 48, 34, 56, 99, 50,  0, 5);
-        fm_op_set(&pt->op[2], 82, 1,  1, 88, 38, 26, 56, 99, 66,  0, 2);
-        fm_op_set(&pt->op[3], 66, 3,  0, 88, 58, 46, 58, 99, 26,  0, 6);
-        fm_op_set(&pt->op[4], 78, 2, -1, 88, 40, 28, 56, 99, 60,  0, 2);
-        fm_op_set(&pt->op[5], 60, 2,  0, 88, 54, 42, 58, 99, 32,  0, 5);
+    case 11: /* Heavy FM Rock Lead (heavier, grittier stacked-modulator lead than FM Lead) */
+        pt->algorithm = 0; pt->feedback = 7;
+        pt->spread = 35u;
+        fm_op_set(&pt->op[0], 99, 1,  0, 90, 44, 26, 68, 99, 98, 96, 2);
+        fm_op_set(&pt->op[1], 88, 2,  1, 88, 44, 26, 66, 99, 88, 80, 4);
+        fm_op_set(&pt->op[2], 96, 1,  4, 90, 44, 26, 68, 99, 96, 94, 2);
+        fm_op_set(&pt->op[3], 82, 1, -3, 88, 42, 24, 66, 99, 84, 76, 4);
+        fm_op_set(&pt->op[4], 78, 3,  2, 86, 40, 22, 64, 99, 76, 68, 4);
+        fm_op_set(&pt->op[5], 84, 1,  0, 88, 42, 24, 66, 99, 86, 78, 4);
         break;
     case 12: /* FM Lead */
         pt->algorithm = 0; pt->feedback = 6;
@@ -323,14 +346,15 @@ void fm_preset(fm_state_t *fm, int preset_idx)
         fm_op_set(&pt->op[4], 90, 1, -4, 34, 28, 20, 30, 95, 90, 88, 1);
         fm_op_set(&pt->op[5], 50, 2,  0, 28, 26, 20, 30, 88, 82, 78, 2);
         break;
-    case 14: /* Glass / Choir Pad */
-        pt->algorithm = 4; pt->feedback = 2;
-        fm_op_set(&pt->op[0], 94, 1,  0, 36, 30, 22, 32, 96, 92, 88, 2);
-        fm_op_set(&pt->op[1], 62, 3,  2, 40, 34, 26, 34, 94, 82, 76, 3);
-        fm_op_set(&pt->op[2], 88, 2,  3, 38, 30, 22, 32, 96, 90, 85, 2);
-        fm_op_set(&pt->op[3], 58, 5, -2, 42, 36, 28, 36, 92, 76, 68, 4);
-        fm_op_set(&pt->op[4], 90, 1, -3, 36, 30, 22, 32, 96, 92, 88, 2);
-        fm_op_set(&pt->op[5], 52, 4,  0, 40, 34, 26, 34, 90, 72, 65, 3);
+    case 14: /* Strings Pad (Lush warm DX7 Synth Strings — ideal solo or layered with Piano) */
+        pt->algorithm = 4; pt->feedback = 5;
+        pt->spread = 75u;
+        fm_op_set(&pt->op[0], 96, 1,  0, 26, 24, 18, 26, 96, 92, 90, 1);
+        fm_op_set(&pt->op[1], 68, 1,  2, 24, 24, 18, 26, 94, 86, 82, 2);
+        fm_op_set(&pt->op[2], 94, 1,  5, 28, 24, 18, 26, 96, 92, 90, 1);
+        fm_op_set(&pt->op[3], 64, 2, -2, 26, 24, 18, 26, 92, 84, 78, 2);
+        fm_op_set(&pt->op[4], 92, 1, -5, 28, 24, 18, 26, 96, 92, 90, 1);
+        fm_op_set(&pt->op[5], 60, 1,  0, 24, 24, 18, 26, 90, 82, 76, 2);
         break;
     default: /* 15: Drawbar FM Organ (Alg 32: all 6 carriers) */
         pt->algorithm = 31; pt->feedback = 2;
@@ -467,6 +491,8 @@ void fm_init(fm_state_t *fm)
     memset(fm, 0, sizeof(*fm));
     fm->max_voices = FM_MAX_VOICES;
     fm->bend_q16   = 65536u;
+    fm->drift_rng  = 0x5A17C39Du;
+    fm->last_key   = 60u;
     fm_preset(fm, 0);
 }
 
@@ -476,8 +502,11 @@ void fm_bend(fm_state_t *fm, uint32_t ratio_q16)
     fm->bend_q16 = ratio_q16 ? ratio_q16 : 65536u;
     for (i = 0; i < FM_MAX_VOICES; i++) {
         if (fm->v[i].active) {
-            for (op = 0; op < FM_NOPS; op++)
-                fm->v[i].inc[op] = fm_op_inc(fm->v[i].key, &fm->patch.op[op], fm->bend_q16);
+            for (op = 0; op < FM_NOPS; op++) {
+                uint32_t ni = fm_op_inc(fm->v[i].key, &fm->patch.op[op], fm->bend_q16);
+                fm->v[i].tgt_inc[op] = ni;
+                if (!fm->glide) fm->v[i].inc[op] = ni;
+            }
         }
     }
 }
@@ -488,26 +517,52 @@ void fm_note_on(fm_state_t *fm, int key, int vel)
     int32_t min_e = 0x7FFFFFFF;
     fm_voice_t *v;
     int cap = fm->max_voices > FM_MAX_VOICES ? FM_MAX_VOICES : fm->max_voices;
+    int legato_slur = 0;
+    uint8_t prev_key = fm->last_key ? fm->last_key : (uint8_t)key;
 
     if (vel <= 0) {
         fm_note_off(fm, key);
         return;
     }
-    for (i = 0; i < cap; i++) {
-        if (!fm->v[i].active && slot < 0)
-            slot = i;
-        if ((fm->v[i].active == 3 || fm->v[i].tail) && fm->v[i].env[0] < min_e) {
-            min_e = fm->v[i].env[0];
-            steal = i;
+    if (fm->poly_mode >= 1u) {
+        /* Mono (1) or Legato (2): always use voice 0, silence others */
+        slot = 0;
+        for (i = 1; i < FM_MAX_VOICES; i++)
+            fm->v[i].active = 0;
+        if (fm->poly_mode == 2u && fm->v[0].active == 1u)
+            legato_slur = 1;
+    } else {
+        for (i = 0; i < cap; i++) {
+            if (!fm->v[i].active && slot < 0)
+                slot = i;
+            if ((fm->v[i].active == 3 || fm->v[i].tail) && fm->v[i].env[0] < min_e) {
+                min_e = fm->v[i].env[0];
+                steal = i;
+            }
         }
+        if (slot < 0)
+            slot = steal;
     }
-    if (slot < 0)
-        slot = steal;
     v = &fm->v[slot];
+    fm->last_key = (uint8_t)key;
+    if (legato_slur) {
+        /* Legato slur: smoothly update pitch targets without retriggering EGs */
+        v->key = (uint8_t)key;
+        v->vel = (uint8_t)vel;
+        for (op = 0; op < FM_NOPS; op++) {
+            uint32_t ti = fm_op_inc(key, &fm->patch.op[op], fm->bend_q16);
+            v->tgt_inc[op] = ti;
+            if (!fm->glide) v->inc[op] = ti;
+        }
+        return;
+    }
     memset(v, 0, sizeof(*v));
     v->key    = (uint8_t)key;
     v->vel    = (uint8_t)vel;
     v->active = 1;
+    fm->flt_env_val = 1.0f;
+    fm->drift_rng = fm->drift_rng * 1664525u + 1013904223u;
+    v->drift_q12 = (int16_t)(((int32_t)(fm->drift_rng >> 16) & 63) - 32);
     {
         int spr = (int)fm->patch.spread;
         int offs = ((slot & 1) ? 1 : -1) * (((slot >> 1) + 1) * 18);
@@ -516,10 +571,12 @@ void fm_note_on(fm_state_t *fm, int key, int vel)
     }
     fm->free_ph += 0x29A31F13u;
     for (op = 0; op < FM_NOPS; op++) {
-        v->ph[op]    = fm->patch.key_sync ? 0u : (fm->free_ph + (uint32_t)op * 0x1F3D5B79u);
-        v->inc[op]   = fm_op_inc(key, &fm->patch.op[op], fm->bend_q16);
-        v->env[op]   = 0;
-        v->stage[op] = 0;
+        uint32_t ti = fm_op_inc(key, &fm->patch.op[op], fm->bend_q16);
+        v->ph[op]      = fm->patch.key_sync ? 0u : (fm->free_ph + (uint32_t)op * 0x1F3D5B79u);
+        v->tgt_inc[op] = ti;
+        v->inc[op]     = fm->glide ? fm_op_inc((int)prev_key, &fm->patch.op[op], fm->bend_q16) : ti;
+        v->env[op]     = 0;
+        v->stage[op]   = 0;
         v->op_scale[op] = fm_kb_scale_q12(key,
             fm->ext.kb_bp[op], fm->ext.kb_ld[op], fm->ext.kb_rd[op],
             fm->ext.kb_lc[op], fm->ext.kb_rc[op]);
@@ -614,15 +671,23 @@ void fm_render_block(fm_state_t *fm, int32_t *outL, int32_t *outR, int32_t gain_
 {
     const fm_alg_t *alg = &FM_ALGS[fm->patch.algorithm & 31u];
     int32_t op_lvl[FM_NOPS];
+    int32_t blkL[DSP_BLOCK], blkR[DSP_BLOCK];
     int32_t lfo_val_q15 = 0;
     int32_t lfo_pm_q12 = 0;
     int32_t lfo_am_q15 = 0;
-    int mod_brt_q8, atk_q8, rel_q8;
-    int i, op, s;
+    int mod_brt_q8, atk_q8, dec_q8, rel_q8;
+    int glide_sh = 0;
+    int i, op, s, any_rendered = 0;
     int fb_sh = fm->patch.feedback ? (9 - fm->patch.feedback) : 16;
 
     if (gain_q15 <= 0)
         return;
+
+    memset(blkL, 0, sizeof(blkL));
+    memset(blkR, 0, sizeof(blkR));
+    if (fm->glide > 0u) {
+        glide_sh = 1 + ((int)fm->glide * 6) / 100; /* 1 (fast) .. 7 (slow portamento) */
+    }
 
     /* Advance block-rate DX7 LFO (0..99 speed -> ~0.06 Hz .. 35 Hz) */
     if (fm->patch.lfo_pmd || fm->patch.lfo_amd) {
@@ -664,6 +729,9 @@ void fm_render_block(fm_state_t *fm, int32_t *outL, int32_t *outR, int32_t gain_
     atk_q8     = (fm->patch.env_atk <= 50u)
                  ? (1 + ((int)fm->patch.env_atk * (int)fm->patch.env_atk) / 10)
                  : (256 + ((int)fm->patch.env_atk - 50) * 15);
+    dec_q8     = (fm->env_dec <= 50u)
+                 ? (4 + ((int)fm->env_dec * (int)fm->env_dec) / 10)
+                 : (256 + ((int)fm->env_dec - 50) * 15);
     rel_q8     = (fm->patch.env_rel <= 50u)
                  ? (4 + ((int)fm->patch.env_rel * (int)fm->patch.env_rel) / 10)
                  : (256 + ((int)fm->patch.env_rel - 50) * 15);
@@ -698,6 +766,7 @@ void fm_render_block(fm_state_t *fm, int32_t *outL, int32_t *outR, int32_t gain_
                 int rmul_q8 = (int)v->op_rs_mul[op] << 4;
                 int32_t step;
                 if (st == 0 && atk_q8 != 256)      rmul_q8 = (rmul_q8 * atk_q8) >> 8;
+                else if ((st == 1 || st == 2) && dec_q8 != 256) rmul_q8 = (rmul_q8 * dec_q8) >> 8;
                 else if (st == 3 && rel_q8 != 256) rmul_q8 = (rmul_q8 * rel_q8) >> 8;
                 if (rmul_q8 < 1) rmul_q8 = 1;
                 step = fm_rate_step(p->r[st], rmul_q8);
@@ -738,8 +807,35 @@ void fm_render_block(fm_state_t *fm, int32_t *outL, int32_t *outR, int32_t gain_
             }
             {
                 uint32_t inc = v->inc[op];
-                if (lfo_pm_q12 != 0)
-                    inc = (uint32_t)((int32_t)inc + ((int32_t)(inc >> 12) * lfo_pm_q12));
+                if (glide_sh > 0 && inc != v->tgt_inc[op]) {
+                    int32_t diff = (int32_t)(v->tgt_inc[op] - inc);
+                    int32_t step = diff >> glide_sh;
+                    if (step == 0) step = diff > 0 ? 1 : -1;
+                    inc = (uint32_t)((int32_t)inc + step);
+                    v->inc[op] = inc;
+                }
+                /* opsix-style real-time Modulator Ratio Shift (-2..+4) */
+                if (fm->mod_ratio != 0 && !(alg->out_mask & (1u << op))) {
+                    int mr = (int)fm->mod_ratio;
+                    if (mr == -2)      inc >>= 2;
+                    else if (mr == -1) inc >>= 1;
+                    else if (mr == 1)  inc <<= 1;
+                    else if (mr == 2)  inc += (inc >> 1);
+                    else if (mr == 3)  inc <<= 2;
+                    else if (mr >= 4)  inc = (inc << 1) + inc;
+                }
+                {
+                    int32_t pm_tot = lfo_pm_q12;
+                    if (fm->detune_amt > 0u) {
+                        int sgn = ((op + i) & 1) ? 1 : -1;
+                        pm_tot += (sgn * (int32_t)fm->detune_amt * ((op & 3) + 1)) >> 3;
+                    }
+                    if (fm->analog_drift > 0u) {
+                        pm_tot += ((int32_t)v->drift_q12 * (int32_t)fm->analog_drift) >> 6;
+                    }
+                    if (pm_tot != 0)
+                        inc = (uint32_t)((int32_t)inc + ((int32_t)(inc >> 12) * pm_tot));
+                }
                 v_inc[op] = (int32_t)inc;
             }
         }
@@ -748,6 +844,7 @@ void fm_render_block(fm_state_t *fm, int32_t *outL, int32_t *outR, int32_t gain_
             v->active = 0;
             continue;
         }
+        any_rendered = 1;
 
         /* Render 32 samples, computing OP6 -> OP1 so modulators are ready before carriers */
         for (s = 0; s < (int)DSP_BLOCK; s++) {
@@ -782,8 +879,78 @@ void fm_render_block(fm_state_t *fm, int32_t *outL, int32_t *outR, int32_t gain_
             }
             {
                 int32_t samp = (dsp_sat16(mix >> 1) * gain_q15) >> 12;
-                outL[s] += (samp * panL) >> 8;
-                outR[s] += (samp * panR) >> 8;
+                if (fm->dac_mode) samp &= ~15; /* Classic 1983 DX7 12-bit DAC quantization */
+                blkL[s] += (samp * panL) >> 8;
+                blkR[s] += (samp * panR) >> 8;
+            }
+        }
+    }
+
+    if (!any_rendered)
+        return;
+
+    /* Post-FM Warm Overdrive & Stereo Resonant Filter (MODX / SY77 / Digitone) */
+    {
+        int use_drv = fm->drive > 0u;
+        int use_flt = !(fm->filt_type == 0u && fm->cutoff >= 99u && fm->reso == 0u && fm->filt_env == 0);
+        if (!use_drv && !use_flt) {
+            for (s = 0; s < (int)DSP_BLOCK; s++) {
+                outL[s] += blkL[s];
+                outR[s] += blkR[s];
+            }
+        } else {
+            float f_cut = 1.0f, q_res = 1.0f, drv_g = 0.0f, drv_mk = 1.0f;
+            if (use_drv) {
+                drv_g = (float)fm->drive * 0.06f; /* 0..6.0 soft tube drive */
+                drv_mk = 1.0f / (1.0f + drv_g * 0.35f);
+            }
+            if (use_flt) {
+                /* Decay monophonic/paraphonic filter envelope per block */
+                float fd = (float)fm->filt_dec * 0.01f;
+                float dec_mul = 0.90f + fd * fd * 0.0985f; /* ~35ms .. ~4.5s */
+                float kt = ((float)fm->key_track * 0.01f) * (((float)fm->last_key - 60.0f) * 0.009f);
+                float norm = (float)fm->cutoff * 0.01f + ((float)fm->filt_env * 0.0065f) * fm->flt_env_val + kt;
+                fm->flt_env_val *= dec_mul;
+                if (fm->flt_env_val < 0.0005f) fm->flt_env_val = 0.0f;
+                if (norm < 0.02f) norm = 0.02f;
+                if (norm > 1.0f)  norm = 1.0f;
+                f_cut = 0.012f + norm * norm * norm * 1.15f;
+                if (f_cut > 1.25f) f_cut = 1.25f;
+                q_res = 1.0f - ((float)fm->reso * 0.0088f);
+                if (q_res < 0.12f) q_res = 0.12f;
+            }
+            for (s = 0; s < (int)DSP_BLOCK; s++) {
+                float ch[2];
+                int c;
+                ch[0] = (float)blkL[s] * (1.0f / 32768.0f);
+                ch[1] = (float)blkR[s] * (1.0f / 32768.0f);
+                for (c = 0; c < 2; c++) {
+                    float x = ch[c];
+                    if (use_flt) {
+                        float hp1 = x - fm->flt_lp1[c] - q_res * fm->flt_bp1[c];
+                        fm->flt_bp1[c] += f_cut * hp1;
+                        fm->flt_lp1[c] += f_cut * fm->flt_bp1[c];
+                        if (fm->filt_type == 1u) { /* LP24: 2-stage cascaded SVF */
+                            float hp2 = fm->flt_lp1[c] - fm->flt_lp2[c] - q_res * fm->flt_bp2[c];
+                            fm->flt_bp2[c] += f_cut * hp2;
+                            fm->flt_lp2[c] += f_cut * fm->flt_bp2[c];
+                            x = fm->flt_lp2[c];
+                        } else if (fm->filt_type == 2u) { /* BP */
+                            x = fm->flt_bp1[c];
+                        } else if (fm->filt_type == 3u) { /* HP */
+                            x = hp1;
+                        } else { /* LP12 */
+                            x = fm->flt_lp1[c];
+                        }
+                    }
+                    if (use_drv) {
+                        float ax = x < 0.0f ? -x : x;
+                        x = (x * (1.0f + drv_g) / (1.0f + drv_g * ax)) * drv_mk;
+                    }
+                    ch[c] = x * 32768.0f;
+                }
+                outL[s] += (int32_t)ch[0];
+                outR[s] += (int32_t)ch[1];
             }
         }
     }

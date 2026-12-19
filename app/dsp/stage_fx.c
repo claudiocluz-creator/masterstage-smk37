@@ -20,7 +20,7 @@ void stage_fx_defaults(stage_fx_params_t *p)
     p->delay_mix    = 0;
     p->delay_time   = 45;
     p->delay_fb     = 35;
-    p->reverb_mix   = 10;
+    p->reverb_mix   = 8;
     p->reverb_size  = 50;
     p->reverb_damp  = 40;
     p->mod_type     = FX_MOD_OFF;
@@ -95,7 +95,7 @@ void stage_fx_process_24(stage_fx_t *fx, int32_t *lr, uint32_t frames)
     int do_mod    = (p->mod_type != FX_MOD_OFF && p->mod_depth > 0);
     int do_ch     = (p->chorus_mix > 0 && p->chorus_depth > 0);
     int do_dl     = (p->delay_mix > 0);
-    int do_rv     = (p->reverb_mix > 0);
+    int do_rv     = (p->reverb_mix > 0 || fx->rv_mix_cur > 16);
     int do_lim    = (p->limiter_on != 0);
 
     int32_t eq_g[4], eq_f[4];
@@ -103,9 +103,9 @@ void stage_fx_process_24(stage_fx_t *fx, int32_t *lr, uint32_t frames)
     int32_t dl_mix_q15 = ((int32_t)p->delay_mix * 327);
     int32_t dl_fb_q15  = ((int32_t)p->delay_fb * 326); /* up to 0.995 (near-infinite dub feedback) */
     uint32_t dl_tap    = 240u + ((uint32_t)p->delay_time * (FX_DELAY_LEN - 260u)) / 100u;
-    int32_t rv_mix_q15 = ((int32_t)p->reverb_mix * 280);
-    int32_t rv_fb_q15  = 24200 + ((int32_t)p->reverb_size * 64); /* 0.74 .. 0.935 */
-    int32_t rv_dmp_q15 = 8000  + ((int32_t)p->reverb_damp * 180); /* damping low-pass */
+    int32_t rv_mix_q15 = ((int32_t)p->reverb_mix * 310);
+    int32_t rv_fb_q15  = 24800 + ((int32_t)p->reverb_size * 64); /* 0.76 .. 0.95 */
+    int32_t rv_dmp_q15 = 7000  + ((int32_t)p->reverb_damp * 180); /* damping low-pass */
     uint32_t ch_inc    = 20000u + (uint32_t)p->chorus_rate * 22000u;
     uint32_t mod_inc   = 18000u + (uint32_t)p->mod_rate * 36000u;
     int32_t  mod_d_q15 = ((int32_t)p->mod_depth * 327);
@@ -253,15 +253,15 @@ void stage_fx_process_24(stage_fx_t *fx, int32_t *lr, uint32_t frames)
                     int32_t yr4 = (int32_t)fx->rv_cr[off_r + pr] << 4;
                     fx->rv_lp_l[c] += ((yl4 - fx->rv_lp_l[c]) * (32768 - rv_dmp_q15)) >> 15;
                     fx->rv_lp_r[c] += ((yr4 - fx->rv_lp_r[c]) * (32768 - rv_dmp_q15)) >> 15;
-                    fx->rv_cl[off_l + pl] = (int16_t)dsp_sat16((in_rv >> 1) + (((fx->rv_lp_l[c] >> 4) * rv_fb_q15) >> 15));
-                    fx->rv_cr[off_r + pr] = (int16_t)dsp_sat16((in_rv >> 1) + (((fx->rv_lp_r[c] >> 4) * rv_fb_q15) >> 15));
+                    fx->rv_cl[off_l + pl] = (int16_t)dsp_sat16(((in_rv * 3) >> 2) + (((fx->rv_lp_l[c] >> 4) * rv_fb_q15) >> 15));
+                    fx->rv_cr[off_r + pr] = (int16_t)dsp_sat16(((in_rv * 3) >> 2) + (((fx->rv_lp_r[c] >> 4) * rv_fb_q15) >> 15));
                     fx->rv_cp_l[c] = (uint16_t)(pl + 1u >= RV_CL[c] ? 0u : pl + 1u);
                     fx->rv_cp_r[c] = (uint16_t)(pr + 1u >= RV_CR[c] ? 0u : pr + 1u);
                     sum_l += (fx->rv_lp_l[c] >> 4);
                     sum_r += (fx->rv_lp_r[c] >> 4);
                     off_l += RV_CL[c]; off_r += RV_CR[c];
                 }
-                sum_l >>= 2; sum_r >>= 2;
+                sum_l >>= 1; sum_r >>= 1;
                 off_l = 0;
                 for (c = 0; c < 2u; c++) {
                     uint16_t apl = fx->rv_ap_l[c], apr = fx->rv_ap_r[c];
@@ -314,8 +314,10 @@ void stage_fx_process_24(stage_fx_t *fx, int32_t *lr, uint32_t frames)
         if (do_rv) {
             int32_t rl = fx->half_tog ? fx->cur_rl : ((fx->prev_rl + fx->cur_rl) >> 1);
             int32_t rr = fx->half_tog ? fx->cur_rr : ((fx->prev_rr + fx->cur_rr) >> 1);
-            l += (rl * rv_mix_q15) >> 15;
-            r += (rr * rv_mix_q15) >> 15;
+            fx->rv_mix_cur += (rv_mix_q15 - fx->rv_mix_cur) >> 7;
+            if (p->reverb_mix == 0 && fx->rv_mix_cur < 16) fx->rv_mix_cur = 0;
+            l += (rl * fx->rv_mix_cur) >> 15;
+            r += (rr * fx->rv_mix_cur) >> 15;
         }
 
         /* 5. Stereo Output Compressor / Continuous Soft-Knee Limiter (ZERO step cliff + 24-bit transparent bypass!) */

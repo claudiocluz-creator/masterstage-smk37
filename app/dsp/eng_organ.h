@@ -45,9 +45,11 @@ typedef struct {
     uint8_t        sustain;
     uint8_t        held_count;              /* for single-trigger percussion */
     uint8_t        max_voices;
-    uint8_t        perc_wheel;              /* active percussion wheel index 0..90 */
     float          perc_env;                /* percussion envelope (0..1+) */
-    float          perc_z1;                 /* first-difference high-pass state for woody percussion */
+    float          click_env;               /* palladium busbar contact transient envelope (2-3 ms) */
+    float          click_lp;                /* 4.0 kHz LP for woody key click */
+    float          click_hp_lp;             /* 1.2 kHz HP state for woody key click */
+    uint32_t       click_rng;               /* fast LFSR for authentic multi-contact click */
     float          key_comp;                /* smoothed key-count busbar compression gain */
     uint32_t       bend_q16;
     /* 3D Multi-Tap Float Leslie 122 + Jensen V21 Horn + Wooden Cabinet Reflections */
@@ -58,20 +60,26 @@ typedef struct {
     float          xover_lp;                /* 420 Hz Leslie 122 2-pole crossover LP stage 1 */
     float          xover_lp2;               /* 420 Hz Leslie 122 2-pole crossover LP stage 2 */
     float          xover_hp;                /* 850 Hz Leslie 122 horn crossover HP state */
-    float          jensen_z1;               /* Jensen V21 +3.5 dB @ 1.45 kHz formant biquad state 1 */
+    float          jensen_z1;               /* Jensen V21 +3.5 dB @ 1.56 kHz formant biquad state 1 */
     float          jensen_z2;               /* Jensen V21 formant biquad state 2 */
+    float          horn_air_lp;             /* 4.5 kHz 1-pole state for silky +2.5 dB horn air shelf */
     float          horn_lp_l;               /* directional horn low-pass L */
     float          horn_lp_r;               /* directional horn low-pass R */
     float          refl_lp_l;               /* warm wooden cabinet reflection LP L */
     float          refl_lp_r;               /* warm wooden cabinet reflection LP R */
     float          bass_lp_l;               /* directional bass rotor LP L */
     float          bass_lp_r;               /* directional bass rotor LP R */
-    float          cab_lp_l;                /* Leslie 122 2-pole cabinet stage 1 L */
-    float          cab_lp_r;                /* Leslie 122 2-pole cabinet stage 1 R */
-    float          cab_lp2_l;               /* Leslie 122 2-pole cabinet stage 2 L */
-    float          cab_lp2_r;               /* Leslie 122 2-pole cabinet stage 2 R */
+    float          cab_lp_l;                /* Leslie 122 formant 1 (240 Hz wood box) z1 L */
+    float          cab_lp_r;                /* Leslie 122 formant 1 (240 Hz wood box) z1 R */
+    float          cab_lp2_l;               /* Leslie 122 formant 1 (240 Hz wood box) z2 L */
+    float          cab_lp2_r;               /* Leslie 122 formant 1 (240 Hz wood box) z2 R */
+    float          cab_m1_l, cab_m2_l;      /* Leslie 122 formant 2 (980 Hz louvers) z1/z2 L */
+    float          cab_m1_r, cab_m2_r;      /* Leslie 122 formant 2 (980 Hz louvers) z1/z2 R */
+    float          cab_h1_l, cab_h2_l;      /* Leslie 122 formant 3 (2150 Hz horn edge) z1/z2 L */
+    float          cab_h1_r, cab_h2_r;      /* Leslie 122 formant 3 (2150 Hz horn edge) z1/z2 R */
+    float          er_lp;                   /* 3.8 kHz warm wood damping LP for Early Reflections */
+    uint16_t       er_pos;                  /* Early Reflections circular buffer write index (0..1023) */
     float          cv_lp;                   /* Scanner C/V LC line-box stage 1 */
-    float          cv_lp2;                  /* Scanner C/V LC line-box stage 2 */
     /* 2x-oversampled dual-triode tube preamp/overdrive + 3-band tone stack state */
     float          od_prev_x;               /* previous input sample for 2x linear upsampling */
     float          od_dc_x;                 /* inter-stage AC coupling DC blocker x[n-1] */
@@ -82,8 +90,9 @@ typedef struct {
     float          od_ts_hi;                /* Tone stack high-shelf state (~2.8 kHz) */
     float          od_hp_x;                 /* JCM900 tight input HPF x[n-1] (~120 Hz) */
     float          od_hp_y;                 /* JCM900 tight input HPF y[n-1] */
-    /* AO-28 Pre-Leslie Warmth (band-limited <650 Hz H2) & Post-Leslie Tape states */
-    float          ao_lp;                   /* <650 Hz LP for clean IMD-free H2 generation */
+    /* AO-28 Pre-Leslie Warmth (100-750 Hz + H2 up to ~2.3 kHz) & Post-Leslie Tape states */
+    float          ao_hp_lp;                /* 100 Hz HPF state (subtracted from input) */
+    float          ao_lp;                   /* 750 Hz LP for clean 100-750 Hz body + H2 */
     float          ao_dc_x;                 /* AO-28 H2 DC blocker x[n-1] */
     float          ao_dc_y;                 /* AO-28 H2 DC blocker y[n-1] */
     float          tape_lp_l;               /* Post-Leslie magnetic tape silky roll-off L */
@@ -102,7 +111,7 @@ typedef struct {
     float          cv_dly[64];
     uint8_t        cv_pos;
     uint8_t        cv_mode;                 /* 0=OFF, 1=V1, 2=V2, 3=V3, 4=C1, 5=C2, 6=C3 */
-    uint8_t        rot_slow_dhz;            /* Slow horn speed in 0.1 Hz (5..60, default 7 = 0.7 Hz) */
+    uint8_t        rot_slow_dhz;            /* Slow horn speed in 0.1 Hz (3..60, default 7 = 0.7 Hz) */
     uint8_t        rot_fast_dhz;            /* Fast horn speed in 0.1 Hz (40..100, default 65 = 6.5 Hz) */
     uint8_t        rot_mod;                 /* Progressive Mod Wheel speed blend 0..127 (0=slow, 127=fast) */
     uint8_t        pre_glue;                /* 0..100 AO-28 Pre-Leslie Warmth (default 35) */

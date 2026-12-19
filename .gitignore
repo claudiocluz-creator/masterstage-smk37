@@ -10,3 +10,4 @@ app/web/
 *.f32
 __pycache__/
 GSi/
+app/dsp/local_banks/

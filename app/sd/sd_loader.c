@@ -29,13 +29,13 @@ static void apply_layout(sd_loader_t *ld, sd_arena_layout_t layout)
         ld->slot[0].arena_off = 0u;
         ld->slot[0].arena_cap = 104u * 1024u;
         ld->slot[1].arena_off = 104u * 1024u;
-        ld->slot[1].arena_cap = 80u * 1024u;
+        ld->slot[1].arena_cap = 82u * 1024u;
     } else {
         ld->slot[0].arena_off = 0u;
-        ld->slot[0].arena_cap = 88u * 1024u;
-        ld->slot[1].arena_off = 88u * 1024u;
-        ld->slot[1].arena_cap = 56u * 1024u;
-        ld->slot[2].arena_off = 144u * 1024u;
+        ld->slot[0].arena_cap = 86u * 1024u;
+        ld->slot[1].arena_off = 86u * 1024u;
+        ld->slot[1].arena_cap = 60u * 1024u;
+        ld->slot[2].arena_off = 146u * 1024u;
         ld->slot[2].arena_cap = 40u * 1024u;
     }
 }

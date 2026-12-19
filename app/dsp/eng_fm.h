@@ -58,11 +58,13 @@ typedef struct {
 typedef struct {
     uint32_t ph[FM_NOPS];
     uint32_t inc[FM_NOPS];
+    uint32_t tgt_inc[FM_NOPS]; /* target phase inc for smooth Glide/Portamento */
     int32_t  env[FM_NOPS];     /* Q22 (0..99<<15) */
     uint16_t op_scale[FM_NOPS];/* Q12 precomputed KB level scaling (4096 = 1.0x) */
     uint8_t  op_rs_mul[FM_NOPS];/* Q4 precomputed KB rate scaling (16 = 1.0x) */
     uint8_t  stage[FM_NOPS];   /* 0..3 (R1..R4), 4=done */
     int32_t  fb1, fb2;         /* 2-sample feedback history */
+    int16_t  drift_q12;        /* per-voice analog pitch drift offset */
     uint8_t  key;
     uint8_t  vel;
     uint8_t  active;           /* 0=free, 1=held, 2=sustained, 3=releasing */
@@ -77,6 +79,28 @@ typedef struct {
     uint32_t     lfo_ph;
     int32_t      lfo_sh;
     uint32_t     free_ph;      /* free-running phase seed when key_sync == 0 */
+    uint32_t     drift_rng;    /* LCG seed for analog drift */
+    /* Post-FM Resonant Filter, Drive & Stage Performance Macros (MODX / opsix / DX7 V) */
+    uint8_t      cutoff;       /* 0..100 (100 = wide open) */
+    uint8_t      reso;         /* 0..100 */
+    uint8_t      filt_type;    /* 0=LP12, 1=LP24, 2=BP, 3=HP */
+    int8_t       filt_env;     /* -100..+100 bipolar filter envelope amount */
+    uint8_t      filt_dec;     /* 0..100 filter envelope decay time */
+    uint8_t      key_track;    /* 0..100 filter keyboard tracking */
+    uint8_t      drive;        /* 0..100 warm post-FM overdrive */
+    uint8_t      env_dec;      /* 0..100 global decay R2/R3 scale (50 = 1.0x) */
+    uint8_t      detune_amt;   /* 0..100 operator/chorus detune spread */
+    int8_t       mod_ratio;    /* -2..+4 real-time modulator harmonic shift (opsix) */
+    uint8_t      dac_mode;     /* 0=Clean 16b, 1=DX7 12-bit DAC */
+    uint8_t      analog_drift; /* 0..100 subtle per-voice analog pitch drift */
+    uint8_t      poly_mode;    /* 0=Poly, 1=Mono, 2=Legato */
+    uint8_t      glide;        /* 0..100 portamento rate */
+    uint8_t      last_key;     /* last played MIDI note (for key track & glide) */
+    float        flt_env_val;  /* 0..1 decaying filter envelope */
+    float        flt_lp1[2];   /* stereo SVF stage 1 lowpass */
+    float        flt_bp1[2];   /* stereo SVF stage 1 bandpass */
+    float        flt_lp2[2];   /* stereo SVF stage 2 lowpass (LP24) */
+    float        flt_bp2[2];   /* stereo SVF stage 2 bandpass (LP24) */
     uint8_t      sustain;
     uint8_t      max_voices;
     uint32_t     bend_q16;

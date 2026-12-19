@@ -7,8 +7,9 @@
 /* Symmetric detune offsets for 5-osc Supersaw (in parts per 1024 per detune unit) */
 static const int8_t SSAW_DET[VA_SSAW_N] = {0, -7, 7, -15, 15};
 
-/* 8 compact 32-sample single-cycle DWGS additive waveforms (microKORG MK1 style: 256 bytes total!)
- * 0:Organ, 1:Bell, 2:VoxFormant, 3:Brass, 4:EPiano, 5:Reed, 6:HarmBass, 7:AirChime */
+/* 16 compact 32-sample single-cycle DWGS additive waveforms (microKORG MK1 style: 512 bytes Flash!)
+ * 0:Organ, 1:Bell, 2:VoxFormant, 3:Brass, 4:EPiano, 5:Reed, 6:HarmBass, 7:AirChime,
+ * 8:Clav, 9:Metal, 10:Digi, 11:Choir, 12:Acid, 13:Pluck, 14:Lead, 15:Glass */
 static const int8_t DWGS_LUT[VA_NDWGS][32] = {
     {  0, 56, 98,118,116,101, 83, 72, 68, 66, 56, 33, -1,-34,-54,-54,-35, -3, 29, 49, 52, 39, 17, -6,-26,-43,-60,-76,-88,-88,-70,-38 },
     {  0, 62,106,118, 92, 42,-12,-48,-54,-34,  0, 28, 36, 22, -4,-28,-38,-28,  0, 32, 54, 52, 24,-18,-58,-80,-76,-48,-12, 18, 30, 18 },
@@ -18,6 +19,14 @@ static const int8_t DWGS_LUT[VA_NDWGS][32] = {
     {  0, 52, 94,118,120,104, 74, 38,  4,-24,-42,-48,-44,-32,-16,  0, 14, 24, 28, 24, 12, -4,-24,-44,-62,-76,-84,-84,-74,-56,-34,-12 },
     {  0, 64,110,124,104, 60,  8,-36,-62,-66,-52,-26,  2, 24, 36, 36, 24,  6,-14,-30,-40,-42,-36,-24, -8,  8, 22, 30, 30, 22,  8,-10 },
     {  0, 30, 64, 96,118,124,110, 80, 38, -8,-48,-76,-86,-78,-54,-22, 12, 40, 56, 58, 46, 22, -6,-34,-56,-68,-68,-56,-36,-14,  4, 16 },
+    {  0, 90,122, 60,-30,-96,-80, -8, 62, 92, 54,-18,-72,-66,-10, 48, 72, 42,-16,-60,-52, -4, 44, 58, 24,-28,-54,-38, 10, 46, 36,-12 },
+    {  0, 84,112, 22,-92,-98, 12,102, 72,-48,-112,-36, 80,104,  8,-88,-86, 24, 96, 56,-54,-98,-18, 76, 84,-10,-82,-64, 34, 86, 30,-48 },
+    {  0, 44, 88,120,100, 30,-40,-60,-20, 40, 76, 56,  0,-56,-76,-40, 20, 60, 40,-30,-100,-120,-88,-44,  0, 32, 48, 32,  0,-32,-48,-32 },
+    {  0, 36, 70, 98,116,120,108, 86, 62, 42, 30, 24, 20, 14,  4,-10,-26,-42,-58,-72,-84,-92,-96,-94,-86,-74,-60,-46,-34,-22,-12, -4 },
+    {  0,118,124,112, 94, 74, 52, 32, 14, -2,-16,-28,-38,-46,-52,-56,-58,-58,-56,-52,-46,-38,-28,-16, -2, 14, 32, 52, 72, 92,108, 60 },
+    {  0, 78,122,108, 56, -4,-52,-76,-72,-48,-14, 18, 40, 46, 36, 16, -8,-28,-40,-42,-34,-20, -4, 10, 18, 18, 10, -4,-20,-34,-40,-24 },
+    {  0, 68,116,124, 96, 48,  0,-36,-56,-58,-44,-20,  6, 28, 42, 44, 36, 20,  0,-22,-42,-58,-68,-70,-64,-52,-36,-20, -6,  4,  8,  4 },
+    {  0, 50, 96,124,112, 64, -2,-66,-102,-96,-54, 10, 68, 96, 82, 36,-22,-70,-88,-72,-32, 20, 62, 76, 58, 20,-24,-58,-68,-52,-20, 16 },
 };
 
 static int32_t va_step_q15(uint8_t param0_100)
@@ -125,6 +134,14 @@ void va_preset(va_state_t *va, int preset_idx)
     va->stereo_spread = (idx == 0 || idx == 3 || idx == 8 || idx == 10 || idx >= 12) ? 80u :
                         (idx == 1 || idx == 2 || idx == 9) ? 50u : 15u;
     va->morph_val     = 0u;
+    /* GAIA + microKORG timbre defaults per preset */
+    va->filt_drive    = (idx == 4 || idx == 5 || idx == 6 || idx == 7 || idx == 16) ? 28u : 0u;
+    va->key_track     = 50u;
+    va->filt_env_bip  = (int8_t)va->p.filt_env_amt;
+    va->lfo_fade_time = (idx == 0 || idx == 8 || idx == 10 || idx == 14 || idx == 19) ? 45u : 0u;
+    va->lfo2_rate     = 58u; /* ~5.5 Hz expressive Mod Wheel vibrato */
+    va->pitch_env_amt = (idx == 1 || idx == 12) ? 2 : 0; /* subtle brass attack punch */
+    va->analog_drift  = 25u;
     /* Expressive 3-oscillator defaults (OSC 2 & OSC 3) per preset */
     {
         static const va_osc_t O2[VA_NPRESETS] = {
@@ -314,6 +331,8 @@ void va_note_on(va_state_t *va, int key, int vel)
         v->active  = 1;
         v->tgt_inc = inc;
         v->cur_inc = (va->p.glide > 0 && va->last_inc > 0) ? va->last_inc : inc;
+        v->pitch_env = 32767;
+        v->lfo_fade  = (va->lfo_fade_time > 0u) ? 0 : 32767;
         va->last_inc = inc;
         for (i = 0; i < VA_SSAW_N; i++)
             v->ph[i] = (uint32_t)i * 0x33333333u;
@@ -337,6 +356,8 @@ void va_note_on(va_state_t *va, int key, int vel)
     v->active  = 1;
     v->tgt_inc = inc;
     v->cur_inc = (va->p.glide > 0 && va->last_inc > 0) ? va->last_inc : inc;
+    v->pitch_env = 32767;
+    v->lfo_fade  = (va->lfo_fade_time > 0u) ? 0 : 32767;
     va->last_inc = inc;
     for (i = 0; i < VA_SSAW_N; i++)
         v->ph[i] = (uint32_t)i * 0x33333333u; /* phase spread prevents initial spike */
@@ -464,16 +485,24 @@ void va_render_block(va_state_t *va, int32_t *outL, int32_t *outR, int32_t gain_
     const va_params_t *p = &va->p;
     int i, s, o;
     int glide_sh = p->glide ? (2 + (p->glide >> 4)) : 0;
-    int32_t lfo_val, eff_lfo_d, morph_cut;
+    int32_t lfo_val, lfo2_val, eff_lfo_d, morph_cut;
+    int32_t drift_sc  = (int32_t)va->analog_drift;
+    int32_t drv_amt   = (int32_t)(va->filt_drive > 100u ? 100u : va->filt_drive);
+    int32_t ktrk_sc   = (int32_t)(va->key_track > 100u ? 100u : va->key_track);
+    int32_t fenv_b    = (int32_t)va->filt_env_bip;
+    int32_t penv_a    = (int32_t)va->pitch_env_amt;
+    int32_t fade_step = (va->lfo_fade_time == 0u) ? 32767 : (12 + ((100 - (int32_t)va->lfo_fade_time) * 8));
     uint32_t pw_thr;
 
     if (gain_q15 <= 0)
         return;
 
-    /* Block-rate LFO (Sine / Triangle / Sample&Hold) + Mod Wheel Morph boost */
+    /* Block-rate LFO 1 (Sine / Triangle / S&H) & Independent LFO 2 (microKORG style) */
     {
         uint32_t prev_ph = va->lfo_ph;
-        va->lfo_ph += 600000u + (uint32_t)va->lfo_rate * 300000u;
+        va->lfo_ph  += 600000u + (uint32_t)va->lfo_rate * 300000u;
+        va->lfo2_ph += 1200000u + (uint32_t)va->lfo2_rate * 420000u;
+        lfo2_val = dsp_sin_q15(va->lfo2_ph);
         if (va->lfo_wave == VA_LFO_SH) {
             if (va->lfo_ph < prev_ph || ((va->lfo_ph ^ prev_ph) & 0x80000000u)) {
                 va->noise_rng = va->noise_rng * 1664525u + 1013904223u;
@@ -487,7 +516,7 @@ void va_render_block(va_state_t *va, int32_t *outL, int32_t *outR, int32_t gain_
             lfo_val = dsp_sin_q15(va->lfo_ph); /* -32768..+32767 */
         }
     }
-    eff_lfo_d  = (int32_t)va->lfo_depth + ((int32_t)va->morph_val >> 2);
+    eff_lfo_d  = (int32_t)va->lfo_depth;
     if (eff_lfo_d > 100) eff_lfo_d = 100;
     morph_cut  = ((int32_t)va->morph_val * 35) >> 7; /* Mod Wheel opens filter smoothly up to +35 */
     {
@@ -513,6 +542,15 @@ void va_render_block(va_state_t *va, int32_t *outL, int32_t *outR, int32_t gain_
 
         va_adsr_step(&v->amp_env, &v->amp_st, p->amp_a, p->amp_d, p->amp_s, p->amp_r);
         va_adsr_step(&v->flt_env, &v->flt_st, p->flt_a, p->flt_d, p->flt_s, p->flt_r);
+        /* GAIA Pitch Envelope exponential decay (~90 ms punch) + LFO1 Fade-In ramp */
+        if (v->pitch_env > 0) {
+            int32_t pstep = (v->pitch_env >> 7) + 1;
+            v->pitch_env = (v->pitch_env > pstep) ? (v->pitch_env - pstep) : 0;
+        }
+        if (v->lfo_fade < 32767) {
+            v->lfo_fade += fade_step;
+            if (v->lfo_fade > 32767) v->lfo_fade = 32767;
+        }
         if (v->amp_st >= 4) {
             v->active = 0;
             continue;
@@ -548,23 +586,31 @@ void va_render_block(va_state_t *va, int32_t *outL, int32_t *outR, int32_t gain_
                 else if (m->dst == 5u) vp_pan += mod;
             }
         }
-        /* Precompute detuned increments for Supersaw + OSC 2 + OSC 3 + LFO/Poly-Mod + Analog Drift */
+        /* Precompute detuned increments for JP-8000 Supersaw + OSC 2/3 + LFO1(Fade)/LFO2 + PitchEnv + Drift */
         uint32_t inc2 = 0, inc3 = 0;
+        int32_t lfo_faded = (lfo_val * (v->lfo_fade >> 7)) >> 8;
         {
             uint32_t base_inc = v->cur_inc;
-            int32_t pm_shift = (((i * 5) & 7) - 4) * (int32_t)(base_inc >> 14); /* subtle analog voice drift */
+            int32_t pm_shift = ((((i * 5) & 7) - 4) * drift_sc * (int32_t)(base_inc >> 16)) >> 3;
             if (eff_lfo_d > 0)
-                pm_shift += (((int32_t)(base_inc >> 12) * (lfo_val >> 10)) * eff_lfo_d) >> 11;
+                pm_shift += (((int32_t)(base_inc >> 12) * (lfo_faded >> 10)) * eff_lfo_d) >> 11;
+            if (va->morph_val > 0u) /* Independent LFO 2 drives Mod Wheel vibrato! */
+                pm_shift += (((int32_t)(base_inc >> 12) * (lfo2_val >> 10)) * (int32_t)va->morph_val) >> 11;
             if (va->poly_mod > 0)
                 pm_shift += (((int32_t)(base_inc >> 11) * (v->flt_env >> 10)) * (int32_t)va->poly_mod) >> 10;
+            if (penv_a != 0 && v->pitch_env > 0)
+                pm_shift += (((int32_t)(base_inc >> 9) * (v->pitch_env >> 9)) * penv_a) >> 6;
             if (vp_pitch != 0)
                 pm_shift += (int32_t)(base_inc >> 11) * vp_pitch;
-            base_inc = (uint32_t)((int32_t)base_inc + pm_shift);
+            if ((int32_t)base_inc + pm_shift > 1000)
+                base_inc = (uint32_t)((int32_t)base_inc + pm_shift);
             inc_arr[0] = base_inc;
             if (p->wave == VA_WAVE_SUPERSAW) {
+                /* Enhanced JP-8000 / GAIA nonlinear Supersaw spread */
+                int32_t d_eff = (int32_t)p->detune + (((int32_t)p->detune * (int32_t)p->detune) >> 6);
                 int32_t base_shift = (int32_t)(base_inc >> 14);
                 for (o = 1; o < VA_SSAW_N; o++) {
-                    int32_t delta = base_shift * (int32_t)SSAW_DET[o] * (int32_t)p->detune;
+                    int32_t delta = base_shift * (int32_t)SSAW_DET[o] * d_eff;
                     inc_arr[o] = (uint32_t)((int32_t)base_inc + (delta >> 3));
                 }
             }
@@ -572,12 +618,12 @@ void va_render_block(va_state_t *va, int32_t *outL, int32_t *outR, int32_t gain_
             if (osc3_on) inc3 = va_osc_inc(base_inc, va->osc3.semi, va->osc3.detune, -1);
         }
 
-        /* Cutoff with Filter Envelope + Key Tracking + LFO + Mod Wheel Morph + Virtual Patch */
+        /* Cutoff with Bipolar Filter Envelope + Editable Key Follow + LFO1(Fade) + Mod Wheel + Virtual Patch */
         {
-            int32_t key_trk = ((int32_t)v->key - 60) >> 1;
+            int32_t key_trk = (((int32_t)v->key - 60) * ktrk_sc) / 100;
             cut = (int32_t)p->cutoff + morph_cut + key_trk + vp_cut
-                + (((int32_t)p->filt_env_amt * (v->flt_env >> 8)) >> 7)
-                + (((lfo_val >> 10) * eff_lfo_d) >> 8);
+                + ((fenv_b * (v->flt_env >> 8)) >> 7)
+                + (((lfo_faded >> 10) * eff_lfo_d) >> 8);
         }
         cut = dsp_clamp(cut, 2, 100);
         f_q14 = 200 + (cut * cut * 13) / 10;
@@ -628,10 +674,12 @@ void va_render_block(va_state_t *va, int32_t *outL, int32_t *outR, int32_t gain_
                         uint32_t idx = (v->ph[0] >> 27) & 31u;
                         uint32_t nxt = (idx + 1u) & 31u;
                         uint32_t frc = (v->ph[0] >> 19) & 255u;
-                        const int8_t *wt = DWGS_LUT[va->dwgs_idx & 7u];
+                        const int8_t *wt = DWGS_LUT[va->dwgs_idx & 15u];
                         int32_t w0 = (int32_t)wt[idx] << 7;
                         int32_t w1 = (int32_t)wt[nxt] << 7;
                         osc_l = w0 + (((w1 - w0) * (int32_t)frc) >> 8);
+                    } else if (p->wave == VA_WAVE_SINE) {
+                        osc_l = dsp_sin_q15(v->ph[0]) >> 1;
                     } else if (p->wave == VA_WAVE_SAW) {
                         osc_l = (int32_t)(v->ph[0] >> 17) - 16384 + (va_blep(v->ph[0], inc_arr[0]) >> 1);
                     } else if (p->wave == VA_WAVE_PULSE) {
@@ -680,8 +728,12 @@ void va_render_block(va_state_t *va, int32_t *outL, int32_t *outR, int32_t gain_
                     osc_r += s3;
                 }
 
-                /* Filter: Moog 4-pole 24 dB/oct Ladder OR Chamberlin 12 dB/oct SVF (+6 dB internal headroom) */
+                /* Pre-filter MS-20 / microKORG Analog Drive + Filter (Moog 24dB Ladder / SVF 12dB LP/BP/HP/PKG) */
                 mono = (osc_l + osc_r) >> 2;
+                if (drv_amt > 0) {
+                    int32_t driven = (mono * (64 + drv_amt * 2)) >> 6;
+                    mono = dsp_tanh_q15(driven);
+                }
                 if (p->filt_type == VA_FILT_LADDER) {
                     int32_t fb = dsp_tanh_q15((v->lad[3] * lad_k) >> 10);
                     int32_t x_in = dsp_sat16(mono - fb + (fb >> 2));
@@ -694,8 +746,10 @@ void va_render_block(va_state_t *va, int32_t *outL, int32_t *outR, int32_t gain_
                     hp = mono - v->svf_lp - ((v->svf_bp * q_eff) >> 14);
                     v->svf_bp = dsp_sat16(v->svf_bp + ((hp * f_q14) >> 14));
                     v->svf_lp = dsp_sat16(v->svf_lp + ((v->svf_bp * f_q14) >> 14));
-                    y = (p->filt_type == VA_FILT_LP) ? dsp_sat16(v->svf_lp << 1) :
-                        (p->filt_type == VA_FILT_BP) ? dsp_sat16(v->svf_bp << 1) : dsp_sat16(hp << 1);
+                    y = (p->filt_type == VA_FILT_LP)  ? dsp_sat16(v->svf_lp << 1) :
+                        (p->filt_type == VA_FILT_BP)  ? dsp_sat16(v->svf_bp << 1) :
+                        (p->filt_type == VA_FILT_PKG) ? dsp_sat16((mono << 1) + (v->svf_bp << 1)) :
+                                                        dsp_sat16(hp << 1);
                 }
 
                 {

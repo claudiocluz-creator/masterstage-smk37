@@ -76,6 +76,7 @@ typedef struct {
     uint16_t rv_ap_l[2], rv_ap_r[2];
     int32_t  rv_lp_l[FX_RV_NC], rv_lp_r[FX_RV_NC];
     int32_t  prev_rl, prev_rr, cur_rl, cur_rr;
+    int32_t  rv_mix_cur;    /* smoothed Q15 reverb wet gain (eliminates zipper noise on knob turns) */
     /* Mod Insert (Tremolo / Auto-Pan / 4-stage Stereo Phaser) */
     uint32_t mod_lfo;
     int32_t  ap_l[4];

@@ -4,6 +4,7 @@
 #include <string.h>
 #include "dsp_math.h"
 #include "eng_organ.h"
+#include "organ_b3_tables.h"
 
 /* Exact Hammond B3 drawbar semitone offsets relative to 8' (0 = C4):
  * 16' (-12), 5-1/3' (+7), 8' (0), 4' (+12), 2-2/3' (+19), 2' (+24), 1-3/5' (+28), 1-1/3' (+31), 1' (+36) */
@@ -62,6 +63,21 @@ static inline float org_sin_f(uint32_t ph)
     b = ORG_QSIN129[idx + 1u];
     v = a + (b - a) * frac;
     return (quad & 2u) ? -v : v;
+}
+
+/* OrganVave-compatible 1955 Hammond B3 tonewheel profile lookup (8 profiles: complex tooth -> LC high) */
+static inline float org_wheel_f(int w, uint32_t ph)
+{
+    int prof = w / 12;
+    uint32_t idx = (ph >> 24) & 255u;
+    float frac = (float)((ph >> 8) & 65535u) * (1.0f / 65536.0f);
+    const int16_t *tbl;
+    float a, b;
+    if (prof > 7) prof = 7;
+    tbl = B3_WHEEL_WAVE[prof];
+    a = (float)tbl[idx];
+    b = (float)tbl[(idx + 1u) & 255u];
+    return (a + (b - a) * frac) * (1.0f / 32768.0f);
 }
 
 static inline float key_taper_f(int midi, int db_idx)
@@ -156,9 +172,9 @@ static inline float organ_overdrive_2x(organ_state_t *o, float x, float pre_g, f
 #else
 #define ORG_POOL_ATTR
 #endif
-static float org_atk_hd[8][128] ORG_POOL_ATTR;
 static float org_fir_l[256][5]  ORG_POOL_ATTR; /* 5-tap directional Jensen V21 horn FIR per angle L (5 KB) */
 static float org_fir_r[256][5]  ORG_POOL_ATTR; /* 5-tap directional Jensen V21 horn FIR per angle R (5 KB) */
+static int16_t org_er_buf[1024] ORG_POOL_ATTR; /* 23.2 ms stereo close-mic Early Reflections buffer (2 KB) */
 static float org_rot_dl[256];
 static float org_rot_dr[256];
 static float org_rot_aml[256];
@@ -180,30 +196,10 @@ static inline float org_sqrt_f(float x)
 
 static void organ_tables_init(void)
 {
-    uint32_t seed = 0x51A7B301u;
-    int i, c;
+    int i;
     if (org_tables_ready)
         return;
-    /* 1. Build 8 HD 128-sample (2.9 ms) contact-bounce curves with authentic palladium chatter bursts */
-    for (c = 0; c < 8; c++) {
-        int burst_len = 20 + (c * 9); /* 20..83 samples (~0.45..1.9 ms burst) */
-        for (i = 0; i < 128; i++) {
-            float t = (float)(i + 1) * (1.0f / 128.0f);
-            float v = t;
-            seed = seed * 1664525u + 1013904223u;
-            if (i < burst_len) {
-                float r = (float)((int32_t)((seed >> 16) & 255u) - 128) * (1.0f / 128.0f);
-                /* Sharp electrical contact chatter (0..1.35) -> authentic 2-10 kHz key click */
-                v = 0.45f + 0.45f * t + r * 0.72f * (1.0f - (float)i / (float)burst_len);
-                if (v < 0.0f) v = 0.0f;
-                if (v > 1.35f) v = 1.35f;
-            } else {
-                v = 0.85f + 0.15f * ((float)(i - burst_len) / (float)(128 - burst_len));
-            }
-            org_atk_hd[c][i] = v;
-        }
-    }
-    /* 2. Build 256-angle physical Leslie 122 horn geometry:
+    /* Build 256-angle physical Leslie 122 horn geometry:
      *    Horn radius R = 0.18 m, stereo mics at 180 deg (+/-0.42 m), speed of sound c = 343 m/s.
      *    Delay = dist / 343 * 44100 samples (ranges ~30..77 samples with true geometric Doppler). */
     for (i = 0; i < 256; i++) {
@@ -220,10 +216,10 @@ static void organ_tables_init(void)
         org_rot_dl[i]  = dl_m * (44100.0f / 343.0f);
         org_rot_dr[i]  = dr_m * (44100.0f / 343.0f);
         /* Authentic Leslie 122 directional AM (10-12 dB living horn breathing) + open 5 kHz on-axis dispersion */
-        org_rot_aml[i] = 0.56f + 0.50f * dir_l;
-        org_rot_amr[i] = 0.56f + 0.50f * dir_r;
-        org_rot_lpl[i] = 0.50f + 0.42f * dir_l; /* 0.08 rear wood shadow .. 0.92 open 5 kHz on-axis */
-        org_rot_lpr[i] = 0.50f + 0.42f * dir_r;
+        org_rot_aml[i] = 0.76f + 0.28f * dir_l; /* b039: ~6 dB AM, never a -25 dB hole -> firm attack at any angle */
+        org_rot_amr[i] = 0.76f + 0.28f * dir_r;
+        org_rot_lpl[i] = 0.58f + 0.38f * dir_l; /* 0.20 rear wood shadow .. 0.96 wide-open airy horn */
+        org_rot_lpr[i] = 0.58f + 0.38f * dir_r;
         /* 5-tap linear-phase acoustic diffraction FIR per angle (Jensen V21 horn mouth dispersion):
          * on-axis (dir=+1) -> crisp direct impulse; off-axis (dir=-1) -> warm cabinet diffraction LPF */
         {
@@ -330,13 +326,14 @@ void organ_init(organ_state_t *o)
     o->bend_q16     = 65536u;
     o->key_comp     = 1.0f;
     o->out_lim      = 1.0f;
+    o->click_rng    = 0x1955B377u;
     o->rot_slow_dhz = 7u;      /* Authentic Leslie 122 Chorale Slow = 0.7 Hz (~42 RPM) */
     o->rot_fast_dhz = 65u;     /* Authentic Leslie 122 Tremolo Fast = 6.5 Hz (390 RPM) */
-    o->pre_glue     = 35u;     /* AO-28 Pre-Leslie Warmth (0..100) */
-    o->cab_tone     = 62u;     /* Additive Woody Cab 260 Hz resonance (+4.5 dB) */
-    o->cab_body     = 45u;     /* 15-inch woody cabinet body */
-    o->tape_warm    = 10u;     /* Post-Leslie Tape silky HF roll-off (0..100, 10 keeps 5 kHz open) */
-    o->rot_width    = 100u;    /* Leslie stereo width: 100% = full 180 deg 3D */
+    o->pre_glue     = 15u;     /* AO-28 Pre-Leslie Warmth 100-750 Hz (0..100, 15 = tight/cutting default) */
+    o->cab_tone     = 62u;     /* Additive Woody Cab 750-5500 Hz projection */
+    o->cab_body     = 45u;     /* 15-inch woody cabinet body (<285 Hz) */
+    o->tape_warm    = 90u;     /* Post-Leslie Tape (0=closed ~2.6 kHz .. 100=wide open) */
+    o->rot_width    = 70u;     /* Leslie stereo width: 70% = tighter, VB3-like image */
     o->horn_bal     = 6u;      /* Horn balance: 6 = 0 dB (-6..+6 dB) */
     o->xt_leak      = 50u;     /* B3 magnetic crosstalk leakage (50 = authentic -48 dB) */
     o->od_type      = 0u;      /* 0 = Leslie 122 Tube, 1 = Marshall Major 200W (Jon Lord) */
@@ -384,11 +381,11 @@ void organ_note_on(organ_state_t *o, int key, int vel)
         return;
     if (o->key_state[k] != 1u) {
         if (o->p.perc_on && o->held_count == 0u) {
-            int semi = o->p.perc_3rd ? 19 : 12;
-            o->perc_wheel = (uint8_t)note_to_wheel(key + semi);
-            o->perc_env   = o->p.perc_soft ? 1.63f : 2.97f; /* +1 dB authentic B3 percussion pop */
-            o->perc_z1    = org_sin_f(o->w_ph[o->perc_wheel]);
+            float p_base = o->p.perc_soft ? 6.50f : 11.50f;
+            /* Compensate 2nd harmonic (4') sitting near Leslie crossover valley so 2nd & 3rd pop equally! */
+            o->perc_env = o->p.perc_3rd ? p_base : (p_base * 1.40f);
         }
+        o->click_env = 1.0f; /* trigger 2.7 ms woody palladium busbar contact click */
         o->held_count++;
     }
     o->key_state[k] = 1u;
@@ -403,6 +400,8 @@ void organ_note_off(organ_state_t *o, int key)
         if (o->held_count > 0u)
             o->held_count--;
         o->key_state[k] = o->sustain ? 2u : 0u;
+        if (!o->sustain && o->click_env < 0.50f)
+            o->click_env = 0.50f; /* b042: authentic key-release contact click (was 0.35, 35%) */
     }
 }
 
@@ -427,8 +426,9 @@ void organ_enter_patch_remain(organ_state_t *o)
 void organ_shed(organ_state_t *o)
 {
     int k;
+    /* NEVER kill a currently held key (key_state == 1)! Only shed sustained/tail keys. */
     for (k = 0; k < ORG_NKEYS; k++) {
-        if (o->key_state[k] == 2u || o->key_state[k] == 1u) {
+        if (o->key_state[k] == 3u || o->key_state[k] == 2u) {
             o->key_state[k] = 0u;
             return;
         }
@@ -444,7 +444,7 @@ void organ_panic(organ_state_t *o)
     o->held_count = 0u;
     o->sustain    = 0u;
     o->perc_env   = 0.0f;
-    o->perc_z1    = 0.0f;
+    o->click_env  = 0.0f;
 }
 
 int organ_active(const organ_state_t *o)
@@ -478,7 +478,7 @@ void organ_render_block(organ_state_t *o, int32_t *outL, int32_t *outR, int32_t 
     int perc_semi = o->p.perc_3rd ? 19 : 12;
     int perc_dbi  = o->p.perc_3rd ? 4 : 3;
     int full_xt   = (o->max_voices > 8u); /* Auto-light crosstalk in Layer/Split to save CPU! */
-    float xt_sc   = (float)(o->xt_leak > 100u ? 100u : o->xt_leak) * 0.02f; /* 50 -> 1.0x (-48 dB) */
+    float xt_sc   = (float)(o->xt_leak > 100u ? 100u : o->xt_leak) * 0.028f; /* b045: +40% LEAK impact (was 0.02f) */
     float click_amt = (float)o->p.key_click * 0.01f;
     float kc_tgt, kc_cur, kc_step;
     int32_t drv = (int32_t)o->p.drive;
@@ -525,27 +525,27 @@ void organ_render_block(organ_state_t *o, int32_t *outL, int32_t *outR, int32_t 
             if (perc_active) {
                 int pwh = note_to_wheel(midi + perc_semi);
                 p_tgt[pwh] += key_taper_f(midi, perc_dbi);
+                /* b041: low-mid "thump" at the note's own fundamental under the percussion ping,
+                 * same decay envelope -- adds the body the bare 4'/2-2/3' harmonic was missing. */
+                p_tgt[note_to_wheel(midi)] += key_taper_f(midi, perc_dbi) * 0.42f;
             }
             for (d = 0; d < ndb; d++) {
                 int idx = active_db[d];
                 int wh = note_to_wheel(midi + DRAWBAR_SEMI[idx]);
-                float contrib = db_lin[idx] * key_taper_f(midi, idx);
+                float contrib = db_lin[idx] * key_taper_f(midi, idx) * B3_WHEEL_TAPER[wh];
+                /* b043: +1 dB woody low-mid bump (200-800 Hz) on drawbars 1-4 (16',5-1/3',8',4') only */
+                if (idx < 4)
+                    contrib *= B3_WOODY_BUMP[wh];
                 target[wh] += contrib;
-                /* Path 1: Warm B3 Tonewheel H2 & Compartment Leakage (70% VB3 analog density @ LEAK=50):
-                 * - Low/mid drawbars (16', 5-1/3', 8', 4'): rich H2 (~-31 dBc) + subtle lower-compartment warmth
-                 * - Upper drawbars (2-2/3'..1'): musical H2 (~-36 dBc) + wiring/terminal-strip sheen */
+                /* Physical 1955 Hammond B3 compartment (+/-48 bin) + wiring harness crosstalk (OrganVave model) */
                 if (xt_sc > 0.0f) {
-                    float h2_c = (idx <= 3) ? 0.026f : 0.015f;
-                    if (wh + 12 < ORG_NWHEELS)
-                        target[wh + 12] += contrib * (h2_c * xt_sc);
-                    if (idx >= 1 && idx <= 3 && wh >= 12)
-                        target[wh - 12] += contrib * (0.012f * xt_sc);
-                    /* Paths 2 & 3 (Single mode only): Wiring + Terminal strip leakage */
-                    if (full_xt) {
-                        if (wh + 19 < ORG_NWHEELS)
-                            target[wh + 19] += contrib * (0.0045f * xt_sc);
-                        if (wh + 24 < ORG_NWHEELS)
-                            target[wh + 24] += contrib * (0.0055f * xt_sc);
+                    int n_xt = full_xt ? 8 : 3;
+                    int xi;
+                    float xk = contrib * (xt_sc * (0.0055f / 255.0f)); /* 50% -> -45 dBc, 100% -> -39 dBc authentic B3 */
+                    for (xi = 0; xi < n_xt; xi++) {
+                        uint8_t dst = B3_XT_MAP[wh][xi].dst;
+                        if (dst < ORG_NWHEELS)
+                            target[dst] += xk * (float)B3_XT_MAP[wh][xi].gain;
                     }
                 }
             }
@@ -555,7 +555,7 @@ void organ_render_block(organ_state_t *o, int32_t *outL, int32_t *outR, int32_t 
     /* 3. Authentic B3 key-count compression curve + Normal Percussion impedance dip */
     kc_tgt = (nkeys_down > 1) ? (1.0f / (1.0f + 0.08f * (float)(nkeys_down - 1))) : 1.0f;
     if (o->p.perc_on && !o->p.perc_soft)
-        kc_tgt *= 0.65f;
+        kc_tgt *= 0.55f; /* Authentic B3 Normal percussion impedance dip (-5.2 dB) for huge percussion pop */
     kc_cur  = o->key_comp;
     kc_step = (kc_tgt - kc_cur) * 0.0078125f;
     o->key_comp = kc_cur + kc_step * (float)DSP_BLOCK;
@@ -579,8 +579,13 @@ void organ_render_block(organ_state_t *o, int32_t *outL, int32_t *outR, int32_t 
             o->w_ph[w] += inc << 5;
             continue;
         }
-        if (g0 <= 0.0005f && tgt > 0.0f && bp == 0u) {
-            o->w_start[w] = 0.0f;
+        if (bp >= 5u && tgt > 0.0f) {
+            /* b039: key re-struck during release -> restart attack from the current level (no swallowed note) */
+            o->w_start[w] = g0;
+            bp = 1u;
+        } else if (tgt > 0.0f && bp == 0u && (g0 <= 0.0005f || tgt > g0 + 0.04f)) {
+            /* b039: fresh contact click even with crosstalk residue on the wheel */
+            o->w_start[w] = g0 > 0.0005f ? g0 : 0.0f;
             bp = 1u;
         } else if (tgt <= 0.0f && g0 > 0.0005f && bp == 0u) {
             o->w_start[w] = g0;
@@ -589,36 +594,36 @@ void organ_render_block(organ_state_t *o, int32_t *outL, int32_t *outR, int32_t 
         {
             uint32_t ph = o->w_ph[w];
             if (bp >= 1u && bp <= 4u) {
-                const float *sh = org_atk_hd[w & 7];
+                const int16_t *sh = B3_CLICK_ENV[w % 9];
                 int base = (int)(bp - 1u) * 32;
                 float g_base = o->w_start[w];
                 float dg = tgt - g_base;
                 for (s = 0; s < (int)DSP_BLOCK; s++) {
                     float t_lin = (float)(base + s + 1) * (1.0f / 128.0f);
-                    float b_val = sh[base + s];
+                    float b_val = (float)sh[base + s] * (1.0f / 16384.0f);
                     float env   = t_lin + (b_val - t_lin) * click_amt;
                     float sv;
                     ph += inc;
-                    sv = org_sin_f(ph);
+                    sv = org_wheel_f(w, ph);
                     mono_f[s] += sv * (g_base + dg * env);
-                    if (pt > 0.0f) perc_f[s] += sv * pt;
+                    if (pt > 0.0f) perc_f[s] += org_sin_f(ph) * pt;
                 }
                 if (bp == 4u) { o->w_gain[w] = tgt; o->w_bpos[w] = 0u; }
                 else { o->w_gain[w] = g_base + dg * ((float)bp * 0.25f); o->w_bpos[w] = (uint8_t)(bp + 1u); }
             } else if (bp >= 5u && bp <= 8u) {
-                const float *sh = org_atk_hd[w & 7];
+                const int16_t *sh = B3_CLICK_ENV[w % 9];
                 int base = (int)(bp - 5u) * 32;
                 float g_from = o->w_start[w];
-                float r_click = click_amt * 0.5f;
+                float r_click = click_amt * 0.55f;
                 for (s = 0; s < (int)DSP_BLOCK; s++) {
                     float t_lin = 1.0f - (float)(base + s + 1) * (1.0f / 128.0f);
-                    float b_val = 1.0f - sh[base + s];
+                    float b_val = 1.0f - (float)sh[base + s] * (1.0f / 16384.0f);
                     float env   = t_lin + (b_val - t_lin) * r_click;
                     float sv;
                     ph += inc;
-                    sv = org_sin_f(ph);
+                    sv = org_wheel_f(w, ph);
                     mono_f[s] += sv * (g_from * env);
-                    if (pt > 0.0f) perc_f[s] += sv * pt;
+                    if (pt > 0.0f) perc_f[s] += org_sin_f(ph) * pt;
                 }
                 if (bp == 8u) { o->w_gain[w] = 0.0f; o->w_bpos[w] = 0u; }
                 else { o->w_gain[w] = g_from * (1.0f - (float)(bp - 4u) * 0.25f); o->w_bpos[w] = (uint8_t)(bp + 1u); }
@@ -628,9 +633,9 @@ void organ_render_block(organ_state_t *o, int32_t *outL, int32_t *outR, int32_t 
                 for (s = 0; s < (int)DSP_BLOCK; s++) {
                     float sv;
                     ph += inc;
-                    sv = org_sin_f(ph);
+                    sv = org_wheel_f(w, ph);
                     mono_f[s] += sv * g;
-                    if (pt > 0.0f) perc_f[s] += sv * pt;
+                    if (pt > 0.0f) perc_f[s] += org_sin_f(ph) * pt;
                     g += step;
                 }
                 o->w_gain[w] = tgt;
@@ -642,7 +647,7 @@ void organ_render_block(organ_state_t *o, int32_t *outL, int32_t *outR, int32_t 
     /* 5. Polyphonic B3 Percussion bus (direct tonewheel sine, single-trigger envelope, DRY outside C/V!) */
     if (perc_active) {
         float pe = o->perc_env;
-        float dec = (nkeys_down > 0) ? (o->p.perc_fast ? 0.9968f : 0.9990f) : 0.85f;
+        float dec = (nkeys_down > 0) ? (o->p.perc_fast ? 0.9885f : 0.9972f) : 0.85f; /* Authentic B3: ~145ms FAST / ~600ms SLOW */
         for (s = 0; s < (int)DSP_BLOCK; s++)
             perc_f[s] = perc_f[s] * pe;
         o->perc_env = pe * dec;
@@ -686,7 +691,7 @@ void organ_render_block(organ_state_t *o, int32_t *outL, int32_t *outR, int32_t 
         float b_cos_l = org_sin_f(o->bass_ph + 0x40000000u);
         float b_sin_r = org_sin_f(o->bass_ph + 0x20000000u); /* 45-deg gentle spatial offset, IN-PHASE bass! */
         float b_cos_r = org_sin_f(o->bass_ph + 0x60000000u);
-        float body_g  = 2.10f + (float)o->cab_body * 0.0130f;
+        float body_g  = 2.90f + (float)o->cab_body * 0.0182f; /* b045: +40% BODY impact (was 0.0130f) */
         /* Physical 256-angle interpolated Leslie 122 horn geometry */
         float am_l  = org_rot_aml[ai] + (org_rot_aml[ai1] - org_rot_aml[ai]) * af;
         float am_r  = org_rot_amr[ai] + (org_rot_amr[ai1] - org_rot_amr[ai]) * af;
@@ -710,26 +715,31 @@ void organ_render_block(organ_state_t *o, int32_t *outL, int32_t *outR, int32_t 
         float step_dr  = (tgt_dr  - cur_dr)  * (1.0f / 32.0f);
         float step_bdl = (tgt_bdl - cur_bdl) * (1.0f / 32.0f);
         float step_bdr = (tgt_bdr - cur_bdr) * (1.0f / 32.0f);
-        /* Woody Leslie 122 cabinet resonance (260 Hz, Q=1.0): ADDITIVE (0=OFF, 1..100 adds up to +6.6 dB) */
+        /* Woody Leslie 122 cabinet resonance (260 Hz, Q=1.0): ADDITIVE (0=OFF, 1..100 adds up to +9.2 dB) */
         int32_t ct = (int32_t)o->cab_tone;
-        float wood_g = (ct > 0) ? ((float)ct * 0.0115f) : 0.0f;
-        /* AO-28 Pre-Leslie Warmth (0..100), Post-Leslie Tape (0..100), Stereo Width (0..100), Horn Bal (-6..+6 dB) */
+        float wood_g = (ct > 0) ? ((float)ct * 0.0161f) : 0.0f; /* b045: +40% CAB impact (was 0.0115f) */
+        /* AO-28 Pre-Leslie Warmth (0..100), Post-Leslie Tape (0..100), Stereo Width (0..100), Horn Bal (-6..+6 dB).
+         * b045: +40% HORN impact -- +/-8.4 dB span (1.4 dB/step) instead of +/-6 dB (1 dB/step). */
         static const float HORN_DB[13] = {
-            0.501f, 0.562f, 0.631f, 0.708f, 0.794f, 0.891f, 1.000f,
-            1.122f, 1.259f, 1.413f, 1.585f, 1.778f, 1.995f
+            0.3802f, 0.4467f, 0.5248f, 0.6166f, 0.7244f, 0.8511f, 1.0000f,
+            1.1749f, 1.3804f, 1.6218f, 1.9055f, 2.2387f, 2.6303f
         };
         float ao_amt   = (float)(o->pre_glue > 100u ? 100u : o->pre_glue) * 0.01f;
-        float ao_comp  = 1.0f / (1.0f + 0.18f * ao_amt);
-        float tape_amt = (float)(o->tape_warm > 100u ? 100u : o->tape_warm) * 0.01f;
-        float tape_a   = 1.0f - tape_amt * 0.72f; /* analog 15/7.5 ips tape roll-off down to ~2.6 kHz @ 100% */
-        float tape_sat = 0.09f * tape_amt;        /* clean velvet magnetic hysteresis (zero fuzz @ 100%) */
-        float tape_mkp = 1.0f + 0.06f * tape_amt; /* gentle makeup gain so TAPE stays full & warm */
+        float ao_comp  = 1.0f / (1.0f + 0.252f * ao_amt); /* b045: tracks the +40% AO-28 impact below */
+        /* Inverted TAPE: 100 = wide open (bypass), 0 = warm closed roll-off (~2.6 kHz) */
+        float tape_amt = (float)(100u - (o->tape_warm > 100u ? 100u : o->tape_warm)) * 0.01f;
+        /* b045: +40% TAPE impact, floor-clamped so the one-pole LP coefficient never goes <= 0 */
+        float tape_a   = 1.0f - tape_amt * 1.008f;
+        if (tape_a < 0.05f) tape_a = 0.05f;
+        float tape_sat = 0.126f * tape_amt;       /* b045: +40% (was 0.09f) */
+        float tape_mkp = 1.0f + 0.084f * tape_amt; /* b045: +40% (was 0.06f) */
         float perc_kc  = (nkeys_down > 1) ? (1.0f / (1.0f + 0.18f * (float)(nkeys_down - 1))) : 1.0f;
-        float width_g  = (float)(o->rot_width > 100u ? 100u : o->rot_width) * 0.01f;
-        float horn_g   = 0.78f * HORN_DB[o->horn_bal > 12u ? 12u : o->horn_bal];
-        float rot_comp = 1.0f / (1.0f + 0.0032f * (float)(o->cab_body > 100u ? 100u : o->cab_body)
-                                      + 0.045f * (float)(o->horn_bal > 6u ? (o->horn_bal - 6u) : 0u));
-        float cab_comp = (ct > 0) ? (1.0f / (1.0f + 0.34f * wood_g)) : 1.0f;
+        /* b045: +40% WIDTH impact -- up to 1.4x the natural Leslie stereo image (was capped at 1.0x) */
+        float width_g  = (float)(o->rot_width > 100u ? 100u : o->rot_width) * 0.014f;
+        float horn_g   = 1.45f * HORN_DB[o->horn_bal > 12u ? 12u : o->horn_bal];
+        float rot_comp = 1.0f / (1.0f + 0.00448f * (float)(o->cab_body > 100u ? 100u : o->cab_body)
+                                      + 0.063f * (float)(o->horn_bal > 6u ? (o->horn_bal - 6u) : 0u));
+        float cab_comp = (ct > 0) ? (1.0f / (1.0f + 0.20f * wood_g)) : 1.0f;
         float lim_g    = (o->out_lim > 0.01f && o->out_lim <= 1.0f) ? o->out_lim : 1.0f;
         int is_jcm     = (o->od_type != 0u);
         float cv_tgt, cv_cur, cv_step;
@@ -757,43 +767,67 @@ void organ_render_block(organ_state_t *o, int32_t *outL, int32_t *outR, int32_t 
             /* Mix DRY Percussion right after Scanner C/V (NEVER attenuated by Normal-mode -3.5 dB drawbar dip!) */
             x += perc_f[s] * perc_kc;
 
-            /* Stage 1: Clean float scale matched to OrganVave/B3 headroom (zero clipping with Woody Cab boost) */
-            x *= 1520.0f;
+            /* Authentic 0.55-4.0 kHz woody palladium busbar Key Click transient (2.7 ms, zero idle CPU).
+             * b041: lower corner dropped from ~1.2 kHz to ~0.55 kHz for low-mid body under the snap. */
+            if (o->click_env > 0.002f && click_amt > 0.0f) {
+                uint32_t r = o->click_rng;
+                float wn, ck;
+                r ^= r << 13; r ^= r >> 17; r ^= r << 5;
+                o->click_rng = r;
+                wn = (float)((int32_t)(r >> 16) - 32768) * (1.0f / 32768.0f);
+                o->click_lp    += (wn - o->click_lp) * 0.44f;         /* ~4.0 kHz LP (no harsh 8-12 kHz hiss) */
+                o->click_hp_lp += (o->click_lp - o->click_hp_lp) * 0.075f; /* ~0.55 kHz HP (woody 0.55-4 kHz band) */
+                ck = (o->click_lp - o->click_hp_lp) * o->click_env * click_amt;
+                o->click_env *= 0.985f; /* ~4.5 ms 9-contact palladium bounce burst */
+                x += ck * 2.55f; /* b041: gain trimmed down from 3.20 since the wider band carries more noise energy */
+            }
 
-            /* Stage 1b: AO-28 Pre-Leslie Tube Warmth (clean band-limited <650 Hz H2 + low-mid body, constant loudness) */
+            /* Stage 1: Clean float scale with +3 dB transient headroom so Percussion pops near 0 dBFS cleanly */
+            x *= 1220.0f;
+
+            /* Stage 1b: AO-28 Pre-Leslie Tube Warmth (100-750 Hz body + H2 harmonics up to ~2.3 kHz) */
             if (ao_amt > 0.0f) {
                 float xn = x * (1.0f / 12288.0f);
-                float h2_raw, h2_ac;
-                o->ao_lp += (xn - o->ao_lp) * 0.088f; /* ~650 Hz LP -> zero high-frequency IMD2 */
-                h2_raw = o->ao_lp * o->ao_lp * 0.18f;
+                float ao_hp, h2_raw, h2_ac;
+                o->ao_hp_lp += (xn - o->ao_hp_lp) * 0.014147f;    /* 100 Hz HPF corner */
+                ao_hp = xn - o->ao_hp_lp;
+                o->ao_lp += (ao_hp - o->ao_lp) * 0.101346f;       /* 750 Hz LPF corner */
+                h2_raw = o->ao_lp * o->ao_lp * 0.22f;             /* H2 spans ~200 Hz .. 2.3 kHz */
                 h2_ac  = h2_raw - o->ao_dc_x + 0.9974f * o->ao_dc_y; /* 18 Hz DC block */
                 o->ao_dc_x = h2_raw;
                 o->ao_dc_y = h2_ac;
-                x = (x + (o->ao_lp * 0.22f + h2_ac * 0.32f) * (12288.0f * ao_amt)) * ao_comp;
+                x = (x + (o->ao_lp * 0.336f + h2_ac * 0.476f) * (12288.0f * ao_amt)) * ao_comp; /* b045: +40% */
             }
 
-            /* Stage 2: 2x-Oversampled Overdrive (Leslie 122 or Marshall JCM900) + 3-Band Tone Stack */
+            /* Stage 2: 2x-Oversampled Overdrive (Leslie 122 or Marshall Major 200W) + 3-Band Tone Stack.
+             * Even at DRIVE = 0, run subtle always-on Clean 6550 Tube + Iron Transformer glue for chord cohesion! */
             if (drv > 0) {
                 float sat = organ_overdrive_2x(o, x, drv_pre, drv_out, ts_bass, ts_mid, ts_treb, is_jcm);
                 x = x + (sat - x) * drv_wet;
             } else {
+                float u = x * (1.0f / 11000.0f);
+                float ub = u + 0.07f;
+                float t = ub / (1.0f + 0.22f * org_abs_f(ub)) - 0.068927f; /* b039: stronger 6550 + transformer glue */
+                x = t * 11000.0f;
                 o->od_prev_x = x * (1.0f / 8192.0f);
             }
 
-            /* Stage 3: True 2-Pole Leslie 122 Crossover (285 Hz 15" Drum LP + 990 Hz Jensen V21 Horn HP).
-             * Gives rich 150-300 Hz body, clean 300-800 Hz scoop (no nasal FM hump!), and living 1-5 kHz horn! */
+            /* Stage 3: True 2-Pole Leslie 122 Crossover (225 Hz 15" Drum LP + 720 Hz Jensen V21 Horn HP).
+             * Tight 400-500 Hz scoop (b033 low-mid), +3.5 dB @ 1.56 kHz + silky >4.5 kHz air! */
             if (o->p.rotary_on) {
-                o->xover_lp  += (x - o->xover_lp)  * 0.040f; /* ~285 Hz stage 1 */
-                o->xover_lp2 += (o->xover_lp - o->xover_lp2) * 0.040f; /* 12 dB/oct deep warm 15" drum LP */
-                o->xover_hp  += (x - o->xover_hp)  * 0.130f; /* ~990 Hz horn HP corner */
+                o->xover_lp  += (x - o->xover_lp)  * 0.036f; /* ~225 Hz stage 1 (tight b033 low-mid) */
+                o->xover_lp2 += (o->xover_lp - o->xover_lp2) * 0.036f; /* 12 dB/oct tight 15" drum LP */
+                o->xover_hp  += (x - o->xover_hp)  * 0.098f; /* ~720 Hz horn HP corner */
                 {
                     float lp = o->xover_lp2 * body_g;
                     float hp = x - o->xover_hp;
-                    /* Jensen V21 vocal horn throat formant: +3.5 dB @ 1.45 kHz (Q=1.0, DF-II Transposed) */
-                    float jh = 1.038388f * hp + o->jensen_z1;
+                    /* Jensen V21 vocal horn formant: +3.5 dB @ 1.56 kHz (Q=1.35) + silky +2.5 dB Air Shelf (>4.5 kHz) */
+                    float jh = 1.031523f * hp + o->jensen_z1;
                     float hd_l, hd_r, rf1_l, rf1_r, rf2_l, rf2_r, bd_l, bd_r;
-                    o->jensen_z1 = -1.806042f * hp + 1.806042f * jh + o->jensen_z2;
-                    o->jensen_z2 =  0.806892f * hp - 0.845280f * jh;
+                    o->jensen_z1 = -1.832391f * hp + 1.832391f * jh + o->jensen_z2;
+                    o->jensen_z2 =  0.847350f * hp - 0.878873f * jh;
+                    o->horn_air_lp += (jh - o->horn_air_lp) * 0.52f; /* b040: gentler Jensen roll-off, keeps 4-6 kHz definition */
+                    jh = 0.50f * jh + 0.50f * o->horn_air_lp;
                     jh *= horn_g; /* balanced horn-to-drum ratio (-6..+6 dB via HORN control) */
 
                     cur_dl  += step_dl;  cur_dr  += step_dr;
@@ -829,24 +863,57 @@ void organ_render_block(organ_state_t *o, int32_t *outL, int32_t *outR, int32_t 
                 l = r = x;
             }
 
-            /* Stage 4: Additive Leslie 122 Cabinet Mid/Presence Resonance (400 Hz - 2500 Hz @ -3 dB, f0=1000 Hz, Q=0.476).
-             * Sums warm 400..2500 Hz cabinet projection (0=OFF .. 100=+6.6 dB) WITHOUT cutting bass or treble! */
+            /* Stage 4: Multi-Resonant Leslie 122 Wooden Cabinet (3 parallel formants: 240 Hz Wood Box +
+             * 980 Hz Cabinet Louvers + 2150 Hz Horn Edge Diffraction) — rich real-cabinet body! */
             if (ct > 0) {
-                float wl = 0.1297492f * l + o->cab_lp_l;
-                float wr = 0.1297492f * r + o->cab_lp_r;
-                o->cab_lp_l  =  1.7228659f * wl + o->cab_lp2_l;
-                o->cab_lp2_l = -0.1297492f * l  - 0.7405016f * wl;
-                o->cab_lp_r  =  1.7228659f * wr + o->cab_lp2_r;
-                o->cab_lp2_r = -0.1297492f * r  - 0.7405016f * wr;
-                l = (l + wl * wood_g) * cab_comp;
-                r = (r + wr * wood_g) * cab_comp;
+                float w1l =  0.0084745f * l + o->cab_lp_l;
+                float w1r =  0.0084745f * r + o->cab_lp_r;
+                float w2l =  0.0372203f * l + o->cab_m1_l;
+                float w2r =  0.0372203f * r + o->cab_m1_r;
+                float w3l =  0.1039287f * l + o->cab_h1_l;
+                float w3r =  0.1039287f * r + o->cab_h1_r;
+                o->cab_lp_l  =  1.9818919f * w1l + o->cab_lp2_l;
+                o->cab_lp2_l = -0.0084745f * l   - 0.9830511f * w1l;
+                o->cab_lp_r  =  1.9818919f * w1r + o->cab_lp2_r;
+                o->cab_lp2_r = -0.0084745f * r   - 0.9830511f * w1r;
+                o->cab_m1_l  =  1.9068200f * w2l + o->cab_m2_l;
+                o->cab_m2_l  = -0.0372203f * l   - 0.9255594f * w2l;
+                o->cab_m1_r  =  1.9068200f * w2r + o->cab_m2_r;
+                o->cab_m2_r  = -0.0372203f * r   - 0.9255594f * w2r;
+                o->cab_h1_l  =  1.7087161f * w3l + o->cab_h2_l;
+                o->cab_h2_l  = -0.1039287f * l   - 0.7921425f * w3l;
+                o->cab_h1_r  =  1.7087161f * w3r + o->cab_h2_r;
+                o->cab_h2_r  = -0.1039287f * r   - 0.7921425f * w3r;
+                l = (l + (w1l * 0.30f + w2l * 0.45f + w3l * 0.55f) * wood_g) * cab_comp;
+                r = (r + (w1r * 0.30f + w2r * 0.45f + w3r * 0.55f) * wood_g) * cab_comp;
             } else {
-                o->cab_lp_l = o->cab_lp2_l = 0.0f;
-                o->cab_lp_r = o->cab_lp2_r = 0.0f;
+                o->cab_lp_l = o->cab_lp2_l = o->cab_m1_l = o->cab_m2_l = o->cab_h1_l = o->cab_h2_l = 0.0f;
+                o->cab_lp_r = o->cab_lp2_r = o->cab_m1_r = o->cab_m2_r = o->cab_h1_r = o->cab_h2_r = 0.0f;
             }
 
-            /* Stage 4b: Leslie Stereo Width (0% Mono -> 100% Full 180-deg 3D) */
-            if (width_g < 0.99f) {
+            /* Stage 4a: Stereo Close-Mic Cabinet/Room Early Reflections (9.3 / 13.7 / 17.9 / 22.1 ms) */
+            if (o->p.rotary_on) {
+                uint16_t ep = o->er_pos & 1023u;
+                float mono_in = 0.5f * (l + r);
+                float t0, t1, t2, t3, er_l, er_r, er_g;
+                o->er_lp += (mono_in - o->er_lp) * 0.42f; /* ~3.8 kHz warm wood/room damping */
+                org_er_buf[ep] = dsp_sat16((int32_t)o->er_lp);
+                t0 = (float)org_er_buf[(ep - 410u) & 1023u]; /*  9.3 ms */
+                t1 = (float)org_er_buf[(ep - 604u) & 1023u]; /* 13.7 ms */
+                t2 = (float)org_er_buf[(ep - 789u) & 1023u]; /* 17.9 ms */
+                t3 = (float)org_er_buf[(ep - 975u) & 1023u]; /* 22.1 ms */
+                o->er_pos = (uint16_t)((ep + 1u) & 1023u);
+                er_l = t0 * 0.30f + t2 * 0.20f; /* b039: positive taps, mono-safe (no comb cancellation) */
+                er_r = t1 * 0.30f + t3 * 0.20f;
+                er_g = 0.06f * (0.35f + 0.65f * width_g);
+                l += er_l * er_g;
+                r += er_r * er_g;
+            }
+
+            /* Stage 4b: Leslie Stereo Width (0% Mono -> 100% Full 180-deg 3D -> 140% b045 wide-enhance).
+             * b045: width_g can now exceed 1.0 (+40% impact), so this always runs (was gated < 0.99f,
+             * which was only ever a no-op skip at the untouched default 1.0x). */
+            {
                 float mid = 0.5f * (l + r);
                 float sid = 0.5f * (l - r) * width_g;
                 l = mid + sid;
@@ -864,13 +931,13 @@ void organ_render_block(organ_state_t *o, int32_t *outL, int32_t *outR, int32_t 
                 o->tape_lp_r = r;
             }
 
-            /* Stage 6: Transparent Stereo Envelope Peak Limiter (-2.3 dBFS ceiling, 0% hard-clip, ~80 ms release) */
+            /* Stage 6: Transparent Stereo Envelope Peak Limiter (-1.2 dBFS ceiling, 0% hard-clip, ~80 ms release) */
             {
                 float pk = org_abs_f(l);
                 float pr = org_abs_f(r);
                 if (pr > pk) pk = pr;
-                if (pk * lim_g > 25000.0f)
-                    lim_g = 25000.0f / pk;
+                if (pk * lim_g > 28500.0f)
+                    lim_g = 28500.0f / pk;
                 else
                     lim_g += (1.0f - lim_g) * 0.00028f;
                 l *= lim_g;

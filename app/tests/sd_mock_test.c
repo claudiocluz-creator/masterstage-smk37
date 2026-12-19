@@ -204,8 +204,8 @@ int main(void)
     sd_spi_mock_attach(mock_disk_read, 0);
     CHECK(sd_loader_init(&ld, fallback_buf, fallback_sz) == 1, "FAT32 mock SD mounts cleanly");
     sd_loader_set_layout(&ld, SD_LAYOUT_ARRANGER);
-    CHECK(ld.slot[0].arena_cap == 88u * 1024u && ld.slot[1].arena_cap == 56u * 1024u && ld.slot[2].arena_cap == 40u * 1024u,
-          "arranger arena layout (88 + 56 + 40 = 184 KiB)");
+    CHECK(ld.slot[0].arena_cap == 86u * 1024u && ld.slot[1].arena_cap == 60u * 1024u && ld.slot[2].arena_cap == 40u * 1024u,
+          "arranger arena layout (86 + 60 + 40 = 186 KiB)");
 
     /* 3. Load MSB1 Samba Drum Kit into Slot 1 (Drums) */
     CHECK(sd_loader_load_bank(&ld, 1, "/banks/samba.msb", 0, on_yield) == 0, "case-insensitive FAT32 load /banks/samba.msb into .pool arena");

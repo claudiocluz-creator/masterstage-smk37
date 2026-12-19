@@ -41,6 +41,7 @@ typedef struct {
     int32_t xm1, x0, x1, x2;
     uint32_t frac;
     int32_t w, wt;              /* Q15 weight (layer crossfade x the sample's gain): now, the block's target */
+    uint32_t inc;               /* per-stream step (supports mixed sample rates per velocity layer!) */
     int done;
 } stream;
 
@@ -476,15 +477,27 @@ void erk_note_on(int key, int vel)
             s1 = s0;
         }
     }
-    if (e->w && e->l1 != e->l0 && s0 != s1) {
-        v->nst = 2;
-        stream_start(&v->st[0], s0, ((32767 - e->w) * (int32_t)s0->gain) >> 12);
-        stream_start(&v->st[1], s1, (e->w * (int32_t)s1->gain) >> 12);
-        v->keep = e->w >= 16384;
-        v->wend = clampi((int32_t)(v->keep ? s1->gain : s0->gain) << 3, 0, 32767);
-    } else {
-        v->nst = 1;
-        stream_start(&v->st[0], s0, (int32_t)s0->gain << 3);    /* Q12 -> Q15 */
+    {
+        const erk_smp *sbase = mbk ? &mbk->smp[k->zone * nl] : &bk->smp[k->zone * nl];
+        uint32_t inc0 = (s0->rate && sbase->rate && s0->rate != sbase->rate)
+            ? (uint32_t)(((float)v->inc * (float)s0->rate) / (float)sbase->rate) : v->inc;
+        if (inc0 > 0xFFFFu) inc0 = 0xFFFFu;
+        if (e->w && e->l1 != e->l0 && s0 != s1) {
+            uint32_t inc1 = (s1->rate && sbase->rate && s1->rate != sbase->rate)
+                ? (uint32_t)(((float)v->inc * (float)s1->rate) / (float)sbase->rate) : v->inc;
+            if (inc1 > 0xFFFFu) inc1 = 0xFFFFu;
+            v->nst = 2;
+            stream_start(&v->st[0], s0, ((32767 - e->w) * (int32_t)s0->gain) >> 12);
+            stream_start(&v->st[1], s1, (e->w * (int32_t)s1->gain) >> 12);
+            v->st[0].inc = inc0;
+            v->st[1].inc = inc1;
+            v->keep = e->w >= 16384;
+            v->wend = clampi((int32_t)(v->keep ? s1->gain : s0->gain) << 3, 0, 32767);
+        } else {
+            v->nst = 1;
+            stream_start(&v->st[0], s0, (int32_t)s0->gain << 3);    /* Q12 -> Q15 */
+            v->st[0].inc = inc0;
+        }
     }
     for (i = 0; i < v->nst; i++)
         v->st[i].w = v->st[i].wt = clampi(v->st[i].w, 0, 32767);
@@ -1037,19 +1050,23 @@ static void voice_block(voice *v, int32_t *L, int32_t *R)
         v->st[1].wt = muls(muls(v->w1s, (int32_t)(v->senv >> 15), 15), gs, 15);
     }
 #endif
-    inc = v->inc;
-    if (bend_q16 != 65536 && v->state != V_NOISE && !(v->ms_flags & MS_KEY_FIXED_PITCH)) {
-        inc = (inc * (uint32_t)(bend_q16 >> 2)) >> 14;
-        if (inc > 0xFFFFu)
-            inc = 0xFFFFu;                            /* stream_run: at most one source sample an output sample */
-    }
     if (v->nst) {
+        inc = v->st[0].inc ? v->st[0].inc : v->inc;
+        if (bend_q16 != 65536 && v->state != V_NOISE && !(v->ms_flags & MS_KEY_FIXED_PITCH)) {
+            inc = (inc * (uint32_t)(bend_q16 >> 2)) >> 14;
+            if (inc > 0xFFFFu) inc = 0xFFFFu;
+        }
         stream_run(&v->st[0], inc, buf, 0);
         erk_st.stream_blocks++;
     } else
         memset(buf, 0, sizeof buf);
     for (i = 1; i < v->nst; i++) {
-        stream_run(&v->st[i], inc, buf, 1);
+        uint32_t inci = v->st[i].inc ? v->st[i].inc : v->inc;
+        if (bend_q16 != 65536 && v->state != V_NOISE && !(v->ms_flags & MS_KEY_FIXED_PITCH)) {
+            inci = (inci * (uint32_t)(bend_q16 >> 2)) >> 14;
+            if (inci > 0xFFFFu) inci = 0xFFFFu;
+        }
+        stream_run(&v->st[i], inci, buf, 1);
         erk_st.stream_blocks++;
     }
 #if ERK_MODAL

@@ -14,13 +14,13 @@
 #define VA_MAX_VOICES 12
 #define VA_SSAW_N     5
 
-enum { VA_WAVE_SAW = 0, VA_WAVE_PULSE = 1, VA_WAVE_TRI = 2, VA_WAVE_SUPERSAW = 3, VA_WAVE_DWGS = 4, VA_WAVE_NOISE = 3 };
-enum { VA_FILT_LP  = 0, VA_FILT_BP    = 1, VA_FILT_HP  = 2, VA_FILT_LADDER = 3 };
+enum { VA_WAVE_SAW = 0, VA_WAVE_PULSE = 1, VA_WAVE_TRI = 2, VA_WAVE_SUPERSAW = 3, VA_WAVE_DWGS = 4, VA_WAVE_SINE = 5, VA_WAVE_NOISE = 3 };
+enum { VA_FILT_LP  = 0, VA_FILT_BP    = 1, VA_FILT_HP  = 2, VA_FILT_LADDER = 3, VA_FILT_PKG = 4 };
 enum { VA_POLY     = 0, VA_MONO       = 1, VA_LEGATO   = 2 };
 enum { VA_XMOD_OFF = 0, VA_XMOD_SYNC  = 1, VA_XMOD_RING = 2 };
 enum { VA_LFO_SINE = 0, VA_LFO_TRI    = 1, VA_LFO_SH   = 2 };
 
-#define VA_NDWGS  8
+#define VA_NDWGS  16
 #define VA_NVPATCH 4
 
 typedef struct {
@@ -59,6 +59,8 @@ typedef struct {
     uint32_t tgt_inc;
     int32_t  amp_env;        /* Q15 */
     int32_t  flt_env;        /* Q15 */
+    int32_t  pitch_env;      /* Q15 decaying pitch envelope (GAIA style) */
+    int32_t  lfo_fade;       /* Q15 rising LFO1 fade-in envelope (GAIA style) */
     int32_t  svf_lp, svf_bp; /* SVF filter states (12 dB/oct) */
     int32_t  lad[4];         /* Moog 4-pole 24 dB/oct Ladder states */
     uint8_t  amp_st, flt_st; /* 0=A, 1=D, 2=S, 3=R, 4=off */
@@ -93,8 +95,16 @@ typedef struct {
     uint8_t     lfo_wave;      /* VA_LFO_SINE / TRI / SH */
     uint8_t     osc1_level;    /* 0..100 OSC 1 mixer level (default 100) */
     int16_t     lfo_sh_val;    /* held S&H random value */
-    uint32_t    lfo_prev_ph;
     va_vpatch_t vpatch[VA_NVPATCH];
+    /* Roland GAIA + Korg microKORG expressive timbre extensions (0 B extra union RAM!) */
+    uint8_t     filt_drive;    /* 0..100 MS-20/microKORG pre-filter saturation */
+    uint8_t     key_track;     /* 0..100 Filter Key Follow (50 = classic) */
+    int8_t      filt_env_bip;  /* -100..+100 bipolar Filter Env depth */
+    uint8_t     lfo_fade_time; /* 0..100 GAIA LFO1 fade-in delay */
+    uint32_t    lfo2_ph;       /* Independent 2nd LFO phase (microKORG LFO2) */
+    uint8_t     lfo2_rate;     /* 0..100 LFO2 rate (~0.5..14 Hz) */
+    int8_t      pitch_env_amt; /* -24..+24 semitones bipolar Pitch Env depth */
+    uint8_t     analog_drift;  /* 0..100 organic per-voice analog pitch drift */
 } va_state_t;
 
 #define VA_NPRESETS   20

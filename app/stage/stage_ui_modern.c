@@ -184,6 +184,21 @@ static void ms_draw_knob_strip(const knob_t *k, int active)
     }
 }
 
+/* Same bottom 4-knob strip, but for the K5(MASTER)+K6+K7+K8 PARA screens: k2[0..2] are the three
+ * K6/K7/K8-edited parameters and k2[3] is the K5 MASTER hardware-pot readout (see app.c, plat.h's
+ * "K5 = MASTER, K6..K8 = SELECT, ALGORITHM, PRESETS"). b043: the panel's physical order is K5, K6,
+ * K7, K8 left to right, so MASTER is drawn first (box 0) and the three params follow in boxes 1-3 --
+ * previously MASTER was drawn last (box 3), under the physical K8 knob, which never moved it. */
+static void ms_draw_knob_strip_master_first(const knob_t *k2, int active_param)
+{
+    knob_t ordered[4];
+    ordered[0] = k2[3];
+    ordered[1] = k2[0];
+    ordered[2] = k2[1];
+    ordered[3] = k2[2];
+    ms_draw_knob_strip(ordered, active_param < 0 ? -1 : active_param + 1);
+}
+
 /* Top bar shared across all native screens (y = 0..27) */
 static void ms_draw_topbar(const char *badge, uint16_t badge_col, const char *title, int bpm, int running,
                            const char *toast0, const char *toast1)
@@ -358,7 +373,7 @@ static void ms_page_cb(void)
                 ms_text_c(px + 27, py + 10, &FONT_T, buf, sel ? MS_BG : MS_TXT);
             }
         } else if (eng == ENG_ORGAN) {
-            /* 2x4 8-Knob Organ Layout (Option 3: K1..K4 top row, K5..K7 + K8 MASTER bottom row)
+            /* 2x4 8-Knob Organ Layout (Option 3: K1..K4 top row, K5 MASTER + K6..K8 bottom row)
              * + live 9-Drawbar mini-bargraph always visible at top! */
             static const char *const ORGSUB[4] = {
                 "1/4 DRAW 1-7", "2/4 DB8-9+B3", "3/4 PRE+LESL", "4/4 DRIVE+ROT"
@@ -389,43 +404,99 @@ static void ms_page_cb(void)
                 ms_text_c(qx + 27, 118, &FONT_S, ms_ui.k[i].value, MS_TXT);
                 ms_bar_h(qx + 5, 148, 45, 5, pct, FCOL[i]);
             }
-            /* Bottom Row: K5..K7 + K8 MASTER (y = 170..238) via ms_draw_knob_strip */
-            ms_draw_knob_strip(ms_ui.k2, ms_ui.active >= 4 ? ms_ui.active - 4 : -1);
-        } else {
-            /* 2x2 Quadrant Parameter Cards (image 1 inspired!) for VA / FM / Rhodes / Piano */
-            const char *lbl[4];
-            const char *sub_hdr = ms_ui.preset_name;
-            char val[4][12];
-            int pct[4];
+            /* Bottom Row: K5 MASTER + K6..K8 (y = 170..238) via ms_draw_knob_strip_master_first */
+            ms_draw_knob_strip_master_first(ms_ui.k2, ms_ui.active >= 4 ? ms_ui.active - 4 : -1);
+        } else if (eng == ENG_VA || eng == ENG_FM || eng == ENG_SAMPLER || eng == ENG_EP) {
+            /* Unified Modern 2x4 8-Knob Layout for VA (4p), FM (4p), Multi-Sampler (1p), Physical EP (2p) */
             if (eng == ENG_VA) {
-                static const char *const VASUB[8] = {
-                    "1/8 FILT+VOX", "2/8 WAVE+FLT", "3/8 ADSR ENV",
-                    "4/8 LFO+MOD",  "5/8 XMOD+DWGS", "6/8 OSC 2", "7/8 OSC 3", "8/8 OSC MIX"
-                };
-                sub_hdr = VASUB[ms_ui.para_sub >= 0 && ms_ui.para_sub < 8 ? ms_ui.para_sub : 0];
+                static const char *const VASUB[4] = {"1/4 FILTER", "2/4 OSC 1-3", "3/4 ENV ADSR", "4/4 MOD+ANA"};
+                static const char *const VAWV[6] = {"SAW", "PULSE", "TRI", "SUPERSAW", "DWGS", "SINE"};
+                static const char *const VAFT[5] = {"LP12", "BP12", "HP12", "MOOG24", "PKG"};
+                const va_state_t *vs = &mix->slot[0].u.va;
+                const va_params_t *p = &vs->p;
+                int sub = (ms_ui.para_sub >= 0 && ms_ui.para_sub < 4) ? ms_ui.para_sub : 0;
+                ms_draw_topbar("VA SYNTH", MS_CYAN, VASUB[sub],
+                               ms_ui.bpm, ms_ui.beat_pulse, ms_ui.toast0, ms_ui.toast1);
+                cv_rect(6, 31, 112, 56, MS_CARD);
+                cv_text(12, 36, &FONT_T, VAWV[p->wave < 6u ? p->wave : 0u], MS_CYAN);
+                cv_text(12, 53, &FONT_S, ms_ui.preset_name ? ms_ui.preset_name : "VA PATCH", MS_TXT);
+                cv_text(12, 74, &FONT_T, VAFT[p->filt_type < 5u ? p->filt_type : 0u], MS_ORANGE);
+                cv_rect(122, 31, 112, 56, MS_CARD);
+                cv_text(128, 36, &FONT_T, "CUT", MS_DIM); ms_bar_h(154, 39, 74, 5, p->cutoff, MS_CYAN);
+                cv_text(128, 52, &FONT_T, "RES", MS_DIM); ms_bar_h(154, 55, 74, 5, p->reso, MS_ORANGE);
+                cv_text(128, 68, &FONT_T, "DRV", MS_DIM); ms_bar_h(154, 71, 74, 5, vs->filt_drive, MS_PURPLE);
             } else if (eng == ENG_FM) {
-                static const char *const FMSUB[4] = {
-                    "1/4 MAIN", "2/4 ENV+BRT", "3/4 LFO+SPR", "4/4 OCT+TRN"
-                };
-                sub_hdr = FMSUB[ms_ui.para_sub >= 0 && ms_ui.para_sub < 4 ? ms_ui.para_sub : 0];
-            } else if (eng == ENG_ORGAN) {
-                sub_hdr = "4/4 PREAMP+CAB";
+                static const char *const FMSUB[4] = {"1/4 FM LIVE", "2/4 FILT+LFO", "3/4 FM PLAY", "4/4 FM CORE"};
+                const fm_state_t *fs = &mix->slot[0].u.fm;
+                const fm_patch_t *fp = &fs->patch;
+                int sub = (ms_ui.para_sub >= 0 && ms_ui.para_sub < 4) ? ms_ui.para_sub : 0;
+                ms_draw_topbar("FM 6-OP", MS_PURPLE, FMSUB[sub],
+                               ms_ui.bpm, ms_ui.beat_pulse, ms_ui.toast0, ms_ui.toast1);
+                cv_rect(6, 31, 112, 56, MS_CARD);
+                cv_text(12, 36, &FONT_T, "DX7 ALGO", MS_DIM);
+                itoa_s((int)fp->algorithm + 1, num);
+                cv_text(74, 36, &FONT_T, num, MS_PURPLE);
+                cv_text(12, 54, &FONT_S, ms_ui.preset_name ? ms_ui.preset_name : "FM PATCH", MS_TXT);
+                cv_text(12, 74, &FONT_T, fs->dac_mode ? "DX7 12-BIT DAC" : "PADS 1-16 = 16 FM",
+                        fs->dac_mode ? MS_ORANGE : MS_CYAN);
+                cv_rect(122, 31, 112, 56, MS_CARD);
+                cv_text(128, 36, &FONT_T, "CUT", MS_DIM); ms_bar_h(154, 39, 74, 5, fs->cutoff, MS_CYAN);
+                cv_text(128, 52, &FONT_T, "BRT", MS_DIM); ms_bar_h(154, 55, 74, 5, fp->mod_bright, MS_PURPLE);
+                cv_text(128, 68, &FONT_T, "DRV", MS_DIM); ms_bar_h(154, 71, 74, 5, fs->drive, MS_ORANGE);
+            } else if (eng == ENG_EP) {
+                static const char *const EPSUB[3] = {"1/3 EP STAGE", "2/3 EP PHYS", "3/3 EP HYBRID"};
+                static const char *const EPAMP[4] = {"SUITCASE", "TWIN AMP", "WURLI 200", "DIRECT DI"};
+                const ep_state_t *ep = &mix->slot[0].u.ep;
+                int sub = (ms_ui.para_sub >= 0 && ms_ui.para_sub < 3) ? ms_ui.para_sub : 0;
+                ms_draw_topbar("RHODES EP", MS_ORANGE, EPSUB[sub],
+                               ms_ui.bpm, ms_ui.beat_pulse, ms_ui.toast0, ms_ui.toast1);
+                cv_rect(6, 31, 112, 56, MS_CARD);
+                cv_text(12, 36, &FONT_T, EPAMP[ep->amp_type & 3u], MS_ORANGE);
+                cv_text(12, 53, &FONT_S, ms_ui.preset_name ? ms_ui.preset_name : "RHODES 73", MS_TXT);
+                if (sub == 2)
+                    cv_text(12, 74, &FONT_T, ep_hybrid_validate() ? ep_hybrid_user_name() : "HYB: FACTORY", MS_MINT);
+                else
+                    cv_text(12, 74, &FONT_T, ep->p.stereo_pan ? "STEREO AUTOPAN" : "MONO VIBRATO", MS_CYAN);
+                cv_rect(122, 31, 112, 56, MS_CARD);
+                if (sub == 2) {
+                    cv_text(128, 36, &FONT_T, "ATK", MS_DIM); ms_bar_h(154, 39, 74, 5, ep->atk_lvl, MS_CYAN);
+                    cv_text(128, 52, &FONT_T, "BDY", MS_DIM); ms_bar_h(154, 55, 74, 5, ep->body_lvl, MS_PURPLE);
+                    cv_text(128, 68, &FONT_T, "PHY", MS_DIM); ms_bar_h(154, 71, 74, 5, ep->phys_lvl, MS_ORANGE);
+                } else {
+                    cv_text(128, 36, &FONT_T, "TIN", MS_DIM); ms_bar_h(154, 39, 74, 5, ep->p.tine, MS_CYAN);
+                    cv_text(128, 52, &FONT_T, "BRK", MS_DIM); ms_bar_h(154, 55, 74, 5, ep->p.bark, MS_ORANGE);
+                    cv_text(128, 68, &FONT_T, "TRM", MS_DIM); ms_bar_h(154, 71, 74, 5, ep->p.trem_depth, MS_MINT);
+                }
+            } else {
+                ms_draw_topbar("SAMPLER", MS_MINT, "1/1 MULTI-SMP",
+                               ms_ui.bpm, ms_ui.beat_pulse, ms_ui.toast0, ms_ui.toast1);
+                cv_rect(6, 31, 112, 56, MS_CARD);
+                cv_text(12, 36, &FONT_T, ms_ui.sd_ok ? "SD FAT32" : "FLASH / RAM", ms_ui.sd_ok ? MS_GREEN : MS_CYAN);
+                cv_text(12, 53, &FONT_S, ms_ui.preset_name ? ms_ui.preset_name : "SAMPLER", MS_TXT);
+                cv_text(12, 74, &FONT_T, "VOICES", MS_DIM);
+                itoa_s(ms_ui.voices, num);
+                cv_text(58, 74, &FONT_T, num, MS_MINT);
+                cv_rect(122, 31, 112, 56, MS_CARD);
+                cv_text(128, 36, &FONT_T, "BRT", MS_DIM); ms_bar_h(154, 39, 74, 5, ms_ui.piano_brill, MS_CYAN);
+                cv_text(128, 52, &FONT_T, "PAD", MS_DIM); ms_bar_h(154, 55, 74, 5, ms_ui.piano_pad, MS_PURPLE);
+                cv_text(128, 68, &FONT_T, "RES", MS_DIM); ms_bar_h(154, 71, 74, 5, ms_ui.piano_reso, MS_ORANGE);
             }
-            ms_draw_topbar(stage_eng_short(eng), ms_eng_color(eng), sub_hdr,
-                           ms_ui.bpm, ms_ui.beat_pulse, ms_ui.toast0, ms_ui.toast1);
+            /* Top Row: K1..K4 cards (y = 92..162) */
             for (i = 0; i < 4; i++) {
-                lbl[i] = ms_ui.k[i].label ? ms_ui.k[i].label : "";
-                val[i][0] = 0; cat_s(val[i], ms_ui.k[i].value);
-                pct[i] = ms_ui.k[i].amt < 0 ? ((ms_ui.k[i].n > 1) ? (ms_ui.k[i].cur * 100) / (ms_ui.k[i].n - 1) : 50)
-                                             : (int)(ms_ui.k[i].amt * 100.0f + 0.5f);
+                int32_t qx = 4 + i * 59;
+                int pct = ms_ui.k[i].amt < 0
+                    ? ((ms_ui.k[i].n > 1) ? (ms_ui.k[i].cur * 100) / (ms_ui.k[i].n - 1) : 50)
+                    : (int)(ms_ui.k[i].amt * 100.0f + 0.5f);
+                uint16_t bg = (ms_ui.active == i) ? MS_PANEL : MS_CARD;
+                if (pct < 0) pct = 0;
+                if (pct > 100) pct = 100;
+                cv_rect(qx, 92, 55, 70, bg);
+                ms_text_c(qx + 27, 97,  &FONT_T, ms_ui.k[i].label ? ms_ui.k[i].label : "", MS_DIM);
+                ms_text_c(qx + 27, 118, &FONT_S, ms_ui.k[i].value, MS_TXT);
+                ms_bar_h(qx + 5, 148, 45, 5, pct, FCOL[i]);
             }
-            for (i = 0; i < 4; i++) {
-                int32_t qx = 6 + (i & 1) * 116, qy = 33 + (i >> 1) * 68;
-                cv_rect(qx, qy, 112, 62, MS_CARD);
-                cv_text(qx + 8, qy + 6, &FONT_T, lbl[i], MS_DIM);
-                ms_text_c(qx + 56, qy + 22, &FONT_M, val[i], MS_TXT);
-                ms_bar_h(qx + 8, qy + 52, 96, 4, pct[i], FCOL[i]);
-            }
+            /* Bottom Row: K5 MASTER + K6..K8 (y = 170..238) */
+            ms_draw_knob_strip_master_first(ms_ui.k2, ms_ui.active >= 4 ? ms_ui.active - 4 : -1);
         }
     } else if (ms_ui.page == PG_FX) {
         static const char *const MODN[4] = {"OFF", "TREM", "PAN", "PHAS"};

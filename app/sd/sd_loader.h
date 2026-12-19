@@ -11,13 +11,13 @@
 #include "../dsp/ms_bank.h"
 #include "sd_fat32.h"
 
-#define SD_ARENA_BYTES (184u * 1024u)   /* 188,416 B in .pool (keeps >12 KiB headroom with BLE + 4 FX + EQ + Limiter) */
+#define SD_ARENA_BYTES (186u * 1024u)   /* 190,464 B in .pool (+ 16 KiB dedicated EP Hybrid RAM slot = 202 KiB total) */
 #define SD_MAX_SLOTS   3u               /* Slot A (Main), Slot B (Layer/Split), Slot C (Accomp/Drums) */
 
 typedef enum {
-    SD_LAYOUT_SINGLE   = 0,  /* Slot 0: 184 KiB */
-    SD_LAYOUT_DUAL     = 1,  /* Slot 0: 104 KiB, Slot 1: 80 KiB */
-    SD_LAYOUT_ARRANGER = 2,  /* Slot 0: 88 KiB, Slot 1: 56 KiB (Drums), Slot 2: 40 KiB (Bass/Comp) */
+    SD_LAYOUT_SINGLE   = 0,  /* Slot 0: 186 KiB */
+    SD_LAYOUT_DUAL     = 1,  /* Slot 0: 104 KiB, Slot 1: 82 KiB */
+    SD_LAYOUT_ARRANGER = 2,  /* Slot 0: 86 KiB, Slot 1: 60 KiB (Drums), Slot 2: 40 KiB (Bass/Comp) */
 } sd_arena_layout_t;
 
 typedef enum {
