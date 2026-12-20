@@ -199,6 +199,7 @@ static void touch_build(void)
 
 static int q15_of(int pct) { return pct * 32767 / 100; }
 #define REL_FULL 9000                    /* the release noise at 100: 1.1's level (Q15) */
+static uint8_t stage_body_lvl = 90u;     /* Multi-Sampler calculated soundboard body level, 0..100 (erk_set_body) */
 
 /* the pad layer's knobs (0..100) as the engine takes them: the level squared (50 is -12 dB of 100), the attack
  * 0.02 .. 2 s, the release 0.1 .. 4 s, the tone 300 Hz .. 8 kHz, each on a log scale */
@@ -303,7 +304,6 @@ static uint16_t stage_cf_start_ms = 400u;  /* ms held before the cutoff starts c
 static uint16_t stage_cf_time_ms = 1500u;  /* ms the close itself takes, start to fully shut (50..8000) */
 static uint8_t stage_l2_cut = 100u;      /* Multi-Sampler Layer 2 (the additive attack layer) cutoff: 100 = open */
 static uint16_t stage_l2_rel_ms;         /* Multi-Sampler Layer 2 fade time override: 0 = bank native (0..4000) */
-static uint8_t stage_body_lvl = 90u;     /* Multi-Sampler calculated soundboard body level, 0..100 (erk_set_body) */
 static uint8_t stage_split_learn;        /* 1 while SCALE held: next key sets split_note */
 static uint8_t stage_split_set;          /* 1 if a key set split_note during this SCALE hold */
 static uint8_t stage_sys_sub;            /* 0 = System, 1 = Tuning, 2 = Shortcuts Help */
@@ -1541,12 +1541,13 @@ static void knobs_of(int page, knob_t *k)
             k[2].label = "cf.tm"; itoa_s((int)stage_cf_time_ms, k[2].value); cat_s(k[2].value, "m");
             k[2].amt = stage_cf_time_ms / 8000.0f;
         } else {
-            /* 3/3 LAYER 2 (the additive attack layer): K1 = cutoff, K2 = release/fade time */
+            /* 3/3 LAYER 2 (the additive attack layer): K1 = cutoff, K2 = release/fade time, K3 = body level */
             k[0].label = "l2.cut"; pct_text(k[0].value, stage_l2_cut); k[0].amt = stage_l2_cut / 100.0f;
             k[1].label = "l2.rel";
             if (stage_l2_rel_ms == 0u) cat_s(k[1].value, "NATIVE");
             else { itoa_s((int)stage_l2_rel_ms, k[1].value); cat_s(k[1].value, "m"); }
             k[1].amt = stage_l2_rel_ms / 4000.0f;
+            k[2].label = "body"; pct_text(k[2].value, stage_body_lvl); k[2].amt = stage_body_lvl / 100.0f;
         }
     } else if (page == PG_FX) {
         if (stage_fx_sub == 1u) {
@@ -1884,6 +1885,9 @@ static void knob_turn(int page, int i, int d)
             } else if (i == 1) {
                 stage_l2_rel_ms = (uint16_t)clamp((int)stage_l2_rel_ms + d * 50, 0, 4000);
                 erk_set_layer2((int)stage_l2_cut, (int)stage_l2_rel_ms);
+            } else if (i == 2) {
+                stage_body_lvl = (uint8_t)clamp((int)stage_body_lvl + d * 3, 0, 100);
+                erk_set_body(q15_of((int)stage_body_lvl));
             }
         }
         ui.active = i; ui.active_at = plat_ms(); ui.strip_q = -1; ui.full = 1;
