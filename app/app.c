@@ -202,6 +202,13 @@ static int q15_of(int pct) { return pct * 32767 / 100; }
 static uint8_t stage_wood_lvl = 90u;     /* Multi-Sampler WOOD: fixed-pitch soundboard resonance, 0..100 (erk_set_wood) */
 static uint8_t stage_body_lvl = 70u;     /* Multi-Sampler BODY: per-note tuned body, 0..100 (erk_set_body) */
 static uint8_t stage_smp_lvl = 100u;     /* Multi-Sampler raw sample (Nord etc.) level, 0..100 (erk_set_sample_level) */
+/* Multi-Sampler compressor (whole motor-1 bus): threshold %, ratio N:1 (1 = off, no cost), attack/release ms.
+ * On by default (unlike the pad layer): the auto makeup gain this low a threshold brings lifts a short sample's
+ * fast-decaying tail back up, so a short note still reads as a sustained one -- the whole point of adding it. */
+static uint8_t stage_comp_thresh = 35u;
+static uint8_t stage_comp_ratio = 4u;
+static uint16_t stage_comp_att_ms = 8u;
+static uint16_t stage_comp_rel_ms = 300u;
 /* BODY's attack/release/tone aren't knob-exposed yet (unlike the pad layer's): a hammer-like strike, a decay a
  * touch longer than the note itself so it doesn't get cut short, and a tone rolling off the top for "woody" */
 #define BODY_ATT_MS 5
@@ -222,6 +229,7 @@ static void apply_settings(void)
     erk_set_wood(q15_of(stage_wood_lvl));
     erk_set_body(q15_of(stage_body_lvl), BODY_ATT_MS, BODY_REL_MS, BODY_TONE_HZ);
     erk_set_sample_level(q15_of(stage_smp_lvl));
+    erk_set_compressor((int)stage_comp_thresh, (int)stage_comp_ratio, (int)stage_comp_att_ms, (int)stage_comp_rel_ms);
     erk_set_tone(set.tone, q15_of(set.brill), q15_of(set.una));
 #ifndef PLAT_HOST
     erk_set_room(set.room, q15_of(set.size), 0);
@@ -822,7 +830,9 @@ int app_sysex(const uint8_t *p, uint32_t n)
             /* Live Sampler Tone/Brill/Pad/Curve/Cutoff-Env(+Layer2+Wood+Body) update: p[5..14] =
              * tone, brill, pad_lv, pad_br, curve, cf_on, cf_start_lo, cf_start_hi, cf_time_lo, cf_time_hi;
              * p[15..17] (optional, n>=19) = l2_cut, l2_rel_lo, l2_rel_hi; p[18] (optional, n>=20) = wood_lvl;
-             * p[19] (optional, n>=21) = body_lvl; p[20] (optional, n>=22) = smp_lvl */
+             * p[19] (optional, n>=21) = body_lvl; p[20] (optional, n>=22) = smp_lvl; p[21] (optional, n>=23) =
+             * comp_thresh; p[22] (optional, n>=24) = comp_ratio; p[23..24] (optional, n>=26) = comp_att_lo/hi;
+             * p[25..26] (optional, n>=28) = comp_rel_lo/hi */
             set.tone     = (uint8_t)clamp((int)(p[5] & 0x7Fu), 0, 3);
             set.brill    = (uint8_t)clamp((int)(p[6] & 0x7Fu), 0, 100);
             set.layer    = (uint8_t)clamp((int)(p[7] & 0x7Fu), 0, 100);
@@ -850,11 +860,22 @@ int app_sysex(const uint8_t *p, uint32_t n)
                 stage_smp_lvl = (uint8_t)clamp((int)(p[20] & 0x7Fu), 0, 100);
                 erk_set_sample_level(q15_of((int)stage_smp_lvl));
             }
+            if (n >= 23u)
+                stage_comp_thresh = (uint8_t)clamp((int)(p[21] & 0x7Fu), 0, 100);
+            if (n >= 24u)
+                stage_comp_ratio = (uint8_t)clamp((int)(p[22] & 0x7Fu), 1, 20);
+            if (n >= 26u)
+                stage_comp_att_ms = (uint16_t)clamp((int)(p[23] & 0x7Fu) | ((int)(p[24] & 0x7Fu) << 7), 1, 500);
+            if (n >= 28u)
+                stage_comp_rel_ms = (uint16_t)clamp((int)(p[25] & 0x7Fu) | ((int)(p[26] & 0x7Fu) << 7), 10, 4000);
+            if (n >= 23u)
+                erk_set_compressor((int)stage_comp_thresh, (int)stage_comp_ratio,
+                                    (int)stage_comp_att_ms, (int)stage_comp_rel_ms);
             syx_ui_dirty = 1u;
             return 1;
         } else if (cmd == 0x6Au && n >= 6u) {
-            /* Live Sampler params GET -> reply 0x6B with the same payload as 0x69 (now 16 bytes) */
-            uint8_t ack[22] = {0xF0u, 0x7Du, 0x4Du, 0x53u, 0x6Bu,
+            /* Live Sampler params GET -> reply 0x6B with the same payload as 0x69 (now 22 bytes) */
+            uint8_t ack[28] = {0xF0u, 0x7Du, 0x4Du, 0x53u, 0x6Bu,
                                 set.tone, set.brill, set.layer, set.lay_tone, set.curve, stage_cf_on,
                                 (uint8_t)(stage_cf_start_ms & 0x7Fu), (uint8_t)((stage_cf_start_ms >> 7) & 0x7Fu),
                                 (uint8_t)(stage_cf_time_ms & 0x7Fu), (uint8_t)((stage_cf_time_ms >> 7) & 0x7Fu),
@@ -863,8 +884,12 @@ int app_sysex(const uint8_t *p, uint32_t n)
                                 stage_wood_lvl,
                                 stage_body_lvl,
                                 stage_smp_lvl,
+                                stage_comp_thresh,
+                                stage_comp_ratio,
+                                (uint8_t)(stage_comp_att_ms & 0x7Fu), (uint8_t)((stage_comp_att_ms >> 7) & 0x7Fu),
+                                (uint8_t)(stage_comp_rel_ms & 0x7Fu), (uint8_t)((stage_comp_rel_ms >> 7) & 0x7Fu),
                                 0xF7u};
-            plat_sysex_send(ack, 22u);
+            plat_sysex_send(ack, 28u);
             return 1;
         }
     }
@@ -1570,9 +1595,19 @@ static void knobs_of(int page, knob_t *k)
             k[1].amt = stage_l2_rel_ms / 4000.0f;
             k[2].label = "wood"; pct_text(k[2].value, stage_wood_lvl); k[2].amt = stage_wood_lvl / 100.0f;
             k[3].label = "body"; pct_text(k[3].value, stage_body_lvl); k[3].amt = stage_body_lvl / 100.0f;
-        } else {
-            /* 4/4 LEVELS: K1 = raw sample (Nord etc.) output level, independent of WOOD/BODY above */
+        } else if (stage_para_sub == 3u) {
+            /* 4/5 LEVELS: K1 = raw sample (Nord etc.) output level, independent of WOOD/BODY above */
             k[0].label = "smp.lv"; pct_text(k[0].value, stage_smp_lvl); k[0].amt = stage_smp_lvl / 100.0f;
+        } else {
+            /* 5/5 COMPRESSOR (the whole motor-1 bus): K1 = threshold, K2 = ratio, K3 = attack, K4 = release;
+             * ratio 1:1 (lowest) is transparent, no cost -- the knob's own off position */
+            k[0].label = "c.thr"; pct_text(k[0].value, stage_comp_thresh); k[0].amt = stage_comp_thresh / 100.0f;
+            k[1].label = "c.rat"; itoa_s((int)stage_comp_ratio, k[1].value); cat_s(k[1].value, ":1");
+            k[1].amt = (stage_comp_ratio - 1) / 19.0f;
+            k[2].label = "c.att"; itoa_s((int)stage_comp_att_ms, k[2].value); cat_s(k[2].value, "m");
+            k[2].amt = stage_comp_att_ms / 500.0f;
+            k[3].label = "c.rel"; itoa_s((int)stage_comp_rel_ms, k[3].value); cat_s(k[3].value, "m");
+            k[3].amt = stage_comp_rel_ms / 4000.0f;
         }
     } else if (page == PG_FX) {
         if (stage_fx_sub == 1u) {
@@ -1917,11 +1952,22 @@ static void knob_turn(int page, int i, int d)
                 stage_body_lvl = (uint8_t)clamp((int)stage_body_lvl + d * 3, 0, 100);
                 erk_set_body(q15_of((int)stage_body_lvl), BODY_ATT_MS, BODY_REL_MS, BODY_TONE_HZ);
             }
-        } else {
+        } else if (stage_para_sub == 3u) {
             if (i == 0) {
                 stage_smp_lvl = (uint8_t)clamp((int)stage_smp_lvl + d * 3, 0, 100);
                 erk_set_sample_level(q15_of((int)stage_smp_lvl));
             }
+        } else {
+            if (i == 0)
+                stage_comp_thresh = (uint8_t)clamp((int)stage_comp_thresh + d * 3, 0, 100);
+            else if (i == 1)
+                stage_comp_ratio = (uint8_t)clamp((int)stage_comp_ratio + d, 1, 20);
+            else if (i == 2)
+                stage_comp_att_ms = (uint16_t)clamp((int)stage_comp_att_ms + d * 5, 1, 500);
+            else if (i == 3)
+                stage_comp_rel_ms = (uint16_t)clamp((int)stage_comp_rel_ms + d * 20, 10, 4000);
+            erk_set_compressor((int)stage_comp_thresh, (int)stage_comp_ratio,
+                                (int)stage_comp_att_ms, (int)stage_comp_rel_ms);
         }
         ui.active = i; ui.active_at = plat_ms(); ui.strip_q = -1; ui.full = 1;
         return;
@@ -2839,7 +2885,7 @@ static void input(void)
                            (stage_mix.slot[0].eng == ENG_FM) ? 4u :
                            (stage_mix.slot[0].eng == ENG_VA) ? 4u :
                            (stage_mix.slot[0].eng == ENG_EP) ? 3u :
-                           (stage_mix.slot[0].eng == ENG_SAMPLER) ? 4u : 2u;
+                           (stage_mix.slot[0].eng == ENG_SAMPLER) ? 5u : 2u;
             stage_para_sub = (uint8_t)((stage_para_sub + 1u) % nsub);
             ui.full = 1;
         } else {

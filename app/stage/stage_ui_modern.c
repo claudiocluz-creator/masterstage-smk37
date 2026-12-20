@@ -455,8 +455,9 @@ static void ms_page_cb(void)
                     cv_text(128, 68, &FONT_T, "TRM", MS_DIM); ms_bar_h(154, 71, 74, 5, ep->p.trem_depth, MS_MINT);
                 }
             } else {
-                static const char *const SMPSUB[4] = {"1/4 MULTI-SMP", "2/4 CUTOFF ENV", "3/4 LAYER 2", "4/4 LEVELS"};
-                int sub = (ms_ui.para_sub >= 0 && ms_ui.para_sub < 4) ? ms_ui.para_sub : 0;
+                static const char *const SMPSUB[5] = {"1/5 MULTI-SMP", "2/5 CUTOFF ENV", "3/5 LAYER 2",
+                                                        "4/5 LEVELS", "5/5 COMPRESSOR"};
+                int sub = (ms_ui.para_sub >= 0 && ms_ui.para_sub < 5) ? ms_ui.para_sub : 0;
                 ms_draw_topbar("SAMPLER", MS_MINT, SMPSUB[sub],
                                ms_ui.bpm, ms_ui.beat_pulse, ms_ui.toast0, ms_ui.toast1);
                 cv_rect(6, 31, 112, 56, MS_CARD);
@@ -474,6 +475,10 @@ static void ms_page_cb(void)
                     cv_text(128, 40, &FONT_T, "RAW SAMPLE ONLY", MS_DIM);
                     cv_text(128, 56, &FONT_T, "WOOD/BODY KEEP", MS_DIM);
                     cv_text(128, 72, &FONT_T, "THEIR OWN LEVEL", MS_DIM);
+                } else if (sub == 4) {
+                    cv_text(128, 40, &FONT_T, "LOWER THR = MORE", MS_DIM);
+                    cv_text(128, 56, &FONT_T, "AUTO MAKEUP ON", MS_DIM);
+                    cv_text(128, 72, &FONT_T, "THE DECAY TAIL", MS_DIM);
                 } else {
                     cv_text(128, 36, &FONT_T, "BRT", MS_DIM); ms_bar_h(154, 39, 74, 5, ms_ui.piano_brill, MS_CYAN);
                     cv_text(128, 52, &FONT_T, "PAD", MS_DIM); ms_bar_h(154, 55, 74, 5, ms_ui.piano_pad, MS_PURPLE);

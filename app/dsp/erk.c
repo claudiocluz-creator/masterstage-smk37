@@ -405,6 +405,7 @@ static void body2_off(int key, int hold);
 static void body2_let_go(int all);
 static void body2_reset(void);
 static void body2_panic(void);
+static void comp_reset(void);
 
 void erk_note_on(int key, int vel)
 {
@@ -1008,6 +1009,7 @@ void erk_init(const erk_bank *b, const erk_cfg *c)
     pad_reset();
     wood_reset();
     body2_reset();
+    comp_reset();
     bend_q16 = 65536;
 #if !ERK_NO_INTERNAL_FX
     memset(res_buf, 0, sizeof res_buf);
@@ -1660,6 +1662,79 @@ static void body2_block(int32_t *L, int32_t *R)
     }
 }
 
+/* ---------------------------------------------------------------- COMPRESSOR: the whole motor-1 bus (sample +
+ * resonance + WOOD + BODY + reverb), one shared feed-forward gain reduction a block (32 samples, ~0.7 ms at
+ * 44.1 kHz -- plenty fine for a compressor's attack/release). thresh is 0-100% of a single full-velocity voice's
+ * own reference scale (the "mix scale 2^18" other buses here share); ratio 1 (transparent, no cost at all,
+ * the default) .. 20 (:1); attack/release ms become one-pole coefficients at control rate (erk_set_compressor),
+ * same recipe as body2.lp's tone and the pad layer's envelopes. Gain is linearly ramped across the block (like
+ * body2_run's dg) so a block boundary never clicks.
+ *
+ * Auto makeup gain, tied to thresh: a short piano sample's tail gets quiet fast (less flash for more notes),
+ * and raising thresh/ratio alone only shaves the attack down to meet that quiet tail -- it doesn't lift the tail
+ * itself, so the note still sounds like it ends early. makeup (32767 at thresh 100%, up on its own as thresh
+ * comes down, capped at 3x/+9.5 dB) restores the overall level at the threshold point back toward unity, so a
+ * LOW thresh with a real ratio both tames the attack AND pulls the whole quiet tail back up after it -- the
+ * classic leveling-amp trick (think dbx/LA-2A) for making a short decay read as a longer, more sustained note. */
+typedef struct {
+    volatile int32_t on;          /* ratio > 1 */
+    volatile int32_t thresh;      /* the bus's own scale, 2^18 ref */
+    volatile int32_t ratio;       /* 1..20 */
+    volatile int32_t makeup;      /* Q15, unity at thresh 100%, more as thresh comes down (capped 3x) */
+    volatile int32_t att_q15, rel_q15;
+} compv_t;
+static compv_t comp = {1, (1 << 18) * 35 / 100, 4, 93620, 0, 0};
+static int32_t comp_env, comp_gain = 32767;
+
+void erk_set_compressor(int thresh_pct, int ratio, int attack_ms, int release_ms)
+{
+    float a = (float)clampi(attack_ms, 1, 500) * 0.001f, r = (float)clampi(release_ms, 10, 4000) * 0.001f;
+    int32_t safe_pct = clampi(thresh_pct, 1, 100);                  /* both fit int32 outright: no 64-bit divide */
+    comp.thresh = clampi(thresh_pct, 0, 100) * (1 << 18) / 100;
+    comp.ratio = clampi(ratio, 1, 20);
+    comp.on = comp.ratio > 1;
+    comp.makeup = clampi(3276700 / safe_pct, 32767, 98301);         /* 3276700 == 32767 * 100, folded at compile time */
+    comp.att_q15 = (int32_t)(32767.0f * (1.0f - exp2_f(-1.4426950f * (float)ERK_BLOCK / (a * (float)ERK_FS))));
+    comp.rel_q15 = (int32_t)(32767.0f * (1.0f - exp2_f(-1.4426950f * (float)ERK_BLOCK / (r * (float)ERK_FS))));
+}
+
+static void comp_reset(void) { comp_env = 0; comp_gain = 32767; }
+
+static void comp_block(int32_t *L, int32_t *R)
+{
+    int32_t pk = 0, tgt_g, g, dg;
+    int i;
+    if (!comp.on)
+        return;
+    for (i = 0; i < ERK_BLOCK; i++) {
+        int32_t al = L[i] < 0 ? -L[i] : L[i];
+        int32_t ar = R[i] < 0 ? -R[i] : R[i];
+        int32_t m = al > ar ? al : ar;
+        if (m > pk)
+            pk = m;
+    }
+    if (pk > comp_env)
+        comp_env += muls(pk - comp_env, comp.att_q15, 15);
+    else
+        comp_env += muls(pk - comp_env, comp.rel_q15, 15);
+    tgt_g = 32767;
+    if (comp_env > comp.thresh && comp_env > 0) {
+        int32_t over = comp_env - comp.thresh;
+        int32_t reduced = comp.thresh + over / comp.ratio;
+        tgt_g = clampi((int32_t)(((int64_t)reduced << 15) / comp_env), 0, 32767);
+    }
+    tgt_g = (int32_t)(((int64_t)tgt_g * comp.makeup) >> 15);   /* can run over 32767: a real boost, not just <=unity */
+    g = comp_gain;
+    dg = (tgt_g - g) / ERK_BLOCK;
+    comp_gain = tgt_g;
+    if (g != 32767 || tgt_g != 32767)
+        for (i = 0; i < ERK_BLOCK; i++) {
+            L[i] = muls(L[i], g, 15);
+            R[i] = muls(R[i], g, 15);
+            g += dg;
+        }
+}
+
 /* the tone EQ, on the piano before the room: a low shelf (one-pole at 250 Hz) and a high shelf (at 3 kHz) */
 static int32_t eq_l[4], eq_r[4];
 
@@ -1753,6 +1828,7 @@ void erk_render_gain(int32_t *lr, int frames, int32_t master_q12)
             }
         }
 #endif
+        comp_block(L, R);                             /* (nothing while ratio 1:1: erk_set_compressor) */
         mq = (st.master * clampi(master_q12, 0, 4096)) >> 15;   /* Q12 */
         for (i = 0; i < ERK_BLOCK; i++) {             /* 2^18 x Q12 -> 24 bit */
             lr[2 * (f + i)] = out24(L[i], mq);

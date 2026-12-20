@@ -91,6 +91,9 @@ void erk_set_body(int level_q15, int attack_ms, int release_ms, int tone_hz);
 /* the raw sampled voices' own output level (Nord etc.), independent of WOOD and BODY, which are their own
  * separate buses and keep sounding at their own level even if this is turned all the way down */
 void erk_set_sample_level(int level_q15);
+/* a compressor across the whole motor-1 bus (sample + resonance + WOOD + BODY + reverb): thresh 0-100% of a
+ * single full-velocity voice's own scale, ratio 1 (transparent, no cost at all) .. 20 (:1), attack/release ms */
+void erk_set_compressor(int thresh_pct, int ratio, int attack_ms, int release_ms);
 float erk_room_seconds(int type, int size_q15);   /* the decay the screen shows */
 
 /* what the screen shows (written by the render once a block) */
