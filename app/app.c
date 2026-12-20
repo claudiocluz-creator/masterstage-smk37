@@ -201,6 +201,7 @@ static int q15_of(int pct) { return pct * 32767 / 100; }
 #define REL_FULL 9000                    /* the release noise at 100: 1.1's level (Q15) */
 static uint8_t stage_wood_lvl = 90u;     /* Multi-Sampler WOOD: fixed-pitch soundboard resonance, 0..100 (erk_set_wood) */
 static uint8_t stage_body_lvl = 70u;     /* Multi-Sampler BODY: per-note tuned body, 0..100 (erk_set_body) */
+static uint8_t stage_smp_lvl = 100u;     /* Multi-Sampler raw sample (Nord etc.) level, 0..100 (erk_set_sample_level) */
 /* BODY's attack/release/tone aren't knob-exposed yet (unlike the pad layer's): a hammer-like strike, a decay a
  * touch longer than the note itself so it doesn't get cut short, and a tone rolling off the top for "woody" */
 #define BODY_ATT_MS 5
@@ -220,6 +221,7 @@ static void apply_settings(void)
                 lay_tone_hz(set.lay_tone));
     erk_set_wood(q15_of(stage_wood_lvl));
     erk_set_body(q15_of(stage_body_lvl), BODY_ATT_MS, BODY_REL_MS, BODY_TONE_HZ);
+    erk_set_sample_level(q15_of(stage_smp_lvl));
     erk_set_tone(set.tone, q15_of(set.brill), q15_of(set.una));
 #ifndef PLAT_HOST
     erk_set_room(set.room, q15_of(set.size), 0);
@@ -820,7 +822,7 @@ int app_sysex(const uint8_t *p, uint32_t n)
             /* Live Sampler Tone/Brill/Pad/Curve/Cutoff-Env(+Layer2+Wood+Body) update: p[5..14] =
              * tone, brill, pad_lv, pad_br, curve, cf_on, cf_start_lo, cf_start_hi, cf_time_lo, cf_time_hi;
              * p[15..17] (optional, n>=19) = l2_cut, l2_rel_lo, l2_rel_hi; p[18] (optional, n>=20) = wood_lvl;
-             * p[19] (optional, n>=21) = body_lvl */
+             * p[19] (optional, n>=21) = body_lvl; p[20] (optional, n>=22) = smp_lvl */
             set.tone     = (uint8_t)clamp((int)(p[5] & 0x7Fu), 0, 3);
             set.brill    = (uint8_t)clamp((int)(p[6] & 0x7Fu), 0, 100);
             set.layer    = (uint8_t)clamp((int)(p[7] & 0x7Fu), 0, 100);
@@ -844,11 +846,15 @@ int app_sysex(const uint8_t *p, uint32_t n)
                 stage_body_lvl = (uint8_t)clamp((int)(p[19] & 0x7Fu), 0, 100);
                 erk_set_body(q15_of((int)stage_body_lvl), BODY_ATT_MS, BODY_REL_MS, BODY_TONE_HZ);
             }
+            if (n >= 22u) {
+                stage_smp_lvl = (uint8_t)clamp((int)(p[20] & 0x7Fu), 0, 100);
+                erk_set_sample_level(q15_of((int)stage_smp_lvl));
+            }
             syx_ui_dirty = 1u;
             return 1;
         } else if (cmd == 0x6Au && n >= 6u) {
-            /* Live Sampler params GET -> reply 0x6B with the same payload as 0x69 (now 15 bytes) */
-            uint8_t ack[21] = {0xF0u, 0x7Du, 0x4Du, 0x53u, 0x6Bu,
+            /* Live Sampler params GET -> reply 0x6B with the same payload as 0x69 (now 16 bytes) */
+            uint8_t ack[22] = {0xF0u, 0x7Du, 0x4Du, 0x53u, 0x6Bu,
                                 set.tone, set.brill, set.layer, set.lay_tone, set.curve, stage_cf_on,
                                 (uint8_t)(stage_cf_start_ms & 0x7Fu), (uint8_t)((stage_cf_start_ms >> 7) & 0x7Fu),
                                 (uint8_t)(stage_cf_time_ms & 0x7Fu), (uint8_t)((stage_cf_time_ms >> 7) & 0x7Fu),
@@ -856,8 +862,9 @@ int app_sysex(const uint8_t *p, uint32_t n)
                                 (uint8_t)(stage_l2_rel_ms & 0x7Fu), (uint8_t)((stage_l2_rel_ms >> 7) & 0x7Fu),
                                 stage_wood_lvl,
                                 stage_body_lvl,
+                                stage_smp_lvl,
                                 0xF7u};
-            plat_sysex_send(ack, 21u);
+            plat_sysex_send(ack, 22u);
             return 1;
         }
     }
@@ -1553,8 +1560,8 @@ static void knobs_of(int page, knob_t *k)
             k[1].amt = stage_cf_start_ms / 6000.0f;
             k[2].label = "cf.tm"; itoa_s((int)stage_cf_time_ms, k[2].value); cat_s(k[2].value, "m");
             k[2].amt = stage_cf_time_ms / 8000.0f;
-        } else {
-            /* 3/3 LAYER 2 (the additive attack layer): K1 = cutoff, K2 = release/fade time,
+        } else if (stage_para_sub == 2u) {
+            /* 3/4 LAYER 2 (the additive attack layer): K1 = cutoff, K2 = release/fade time,
              * K3 = WOOD level (fixed-pitch soundboard resonance), K4 = BODY level (per-note tuned body) */
             k[0].label = "l2.cut"; pct_text(k[0].value, stage_l2_cut); k[0].amt = stage_l2_cut / 100.0f;
             k[1].label = "l2.rel";
@@ -1563,6 +1570,9 @@ static void knobs_of(int page, knob_t *k)
             k[1].amt = stage_l2_rel_ms / 4000.0f;
             k[2].label = "wood"; pct_text(k[2].value, stage_wood_lvl); k[2].amt = stage_wood_lvl / 100.0f;
             k[3].label = "body"; pct_text(k[3].value, stage_body_lvl); k[3].amt = stage_body_lvl / 100.0f;
+        } else {
+            /* 4/4 LEVELS: K1 = raw sample (Nord etc.) output level, independent of WOOD/BODY above */
+            k[0].label = "smp.lv"; pct_text(k[0].value, stage_smp_lvl); k[0].amt = stage_smp_lvl / 100.0f;
         }
     } else if (page == PG_FX) {
         if (stage_fx_sub == 1u) {
@@ -1893,7 +1903,7 @@ static void knob_turn(int page, int i, int d)
                 stage_cf_time_ms = (uint16_t)clamp((int)stage_cf_time_ms + d * 50, 50, 8000);
                 erk_set_cutoff_env(stage_cf_on, (int)stage_cf_start_ms, (int)stage_cf_time_ms);
             }
-        } else {
+        } else if (stage_para_sub == 2u) {
             if (i == 0) {
                 stage_l2_cut = (uint8_t)clamp((int)stage_l2_cut + d * 3, 0, 100);
                 erk_set_layer2((int)stage_l2_cut, (int)stage_l2_rel_ms);
@@ -1906,6 +1916,11 @@ static void knob_turn(int page, int i, int d)
             } else if (i == 3) {
                 stage_body_lvl = (uint8_t)clamp((int)stage_body_lvl + d * 3, 0, 100);
                 erk_set_body(q15_of((int)stage_body_lvl), BODY_ATT_MS, BODY_REL_MS, BODY_TONE_HZ);
+            }
+        } else {
+            if (i == 0) {
+                stage_smp_lvl = (uint8_t)clamp((int)stage_smp_lvl + d * 3, 0, 100);
+                erk_set_sample_level(q15_of((int)stage_smp_lvl));
             }
         }
         ui.active = i; ui.active_at = plat_ms(); ui.strip_q = -1; ui.full = 1;
@@ -2824,7 +2839,7 @@ static void input(void)
                            (stage_mix.slot[0].eng == ENG_FM) ? 4u :
                            (stage_mix.slot[0].eng == ENG_VA) ? 4u :
                            (stage_mix.slot[0].eng == ENG_EP) ? 3u :
-                           (stage_mix.slot[0].eng == ENG_SAMPLER) ? 3u : 2u;
+                           (stage_mix.slot[0].eng == ENG_SAMPLER) ? 4u : 2u;
             stage_para_sub = (uint8_t)((stage_para_sub + 1u) % nsub);
             ui.full = 1;
         } else {

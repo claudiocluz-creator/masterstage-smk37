@@ -934,6 +934,9 @@ void erk_set_resonance(int level_q15) { st.res_level = clampi(level_q15, 0, 3276
 void erk_set_rel_level(int level_q15) { st.rel_level = clampi(level_q15, 0, 32767); }
 void erk_set_master(int q15) { st.master = clampi(q15, 0, 32767); }
 
+static int32_t smp_out_level = 32767;    /* Q15: the raw sampled voices only, independent of WOOD/BODY */
+void erk_set_sample_level(int level_q15) { smp_out_level = clampi(level_q15, 0, 32767); }
+
 /* the tones: the velocity filter's brightness, a low and a high shelf (dB), string resonance, unison detune */
 static const struct { float bright, lo_db, hi_db, res; int16_t detune; } TONE[ERK_NTONES] = {
     {1.00f, 0.0f, 0.0f, 1.00f, 0},          /* CONCERT: the recording as it is */
@@ -1711,6 +1714,13 @@ void erk_render_gain(int32_t *lr, int frames, int32_t master_q12)
             eq_block(L, eq_l, st.g_lo, st.g_hi);
             eq_block(R, eq_r, st.g_lo, st.g_hi);
         }
+        if (smp_out_level != 32767)                   /* the raw sample's own level (erk_set_sample_level) --
+                                                        * ahead of resonance, so the sympathetic strings scale
+                                                        * with it too, and of WOOD/BODY, their own separate buses */
+            for (i = 0; i < ERK_BLOCK; i++) {
+                L[i] = muls(L[i], smp_out_level, 15);
+                R[i] = muls(R[i], smp_out_level, 15);
+            }
 #if !ERK_NO_INTERNAL_FX
         /* resonance: the pedal sets the send and how long the strings ring (RT ~3.5 s down, ~0.1 s up) */
         send += (send_t - send) >> 3;

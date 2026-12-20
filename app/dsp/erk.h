@@ -88,6 +88,9 @@ void erk_set_wood(int level_q15);
  * the pad layer (attack/release ms, a low pass tone_hz) -- the Rhodes engine's body-loop trick (eng_ep.c),
  * reused here: unlike WOOD it tracks the note and dies with it, so it can't linger as a fixed drone */
 void erk_set_body(int level_q15, int attack_ms, int release_ms, int tone_hz);
+/* the raw sampled voices' own output level (Nord etc.), independent of WOOD and BODY, which are their own
+ * separate buses and keep sounding at their own level even if this is turned all the way down */
+void erk_set_sample_level(int level_q15);
 float erk_room_seconds(int type, int size_q15);   /* the decay the screen shows */
 
 /* what the screen shows (written by the render once a block) */
