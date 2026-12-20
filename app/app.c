@@ -211,6 +211,7 @@ static void apply_settings(void)
     touch_build();
     erk_set_pad(set.layer * set.layer * 32767 / 10000, lay_att_ms(set.lay_att), lay_rel_ms(set.lay_rel),
                 lay_tone_hz(set.lay_tone));
+    erk_set_body(q15_of(stage_body_lvl));
     erk_set_tone(set.tone, q15_of(set.brill), q15_of(set.una));
 #ifndef PLAT_HOST
     erk_set_room(set.room, q15_of(set.size), 0);
@@ -302,6 +303,7 @@ static uint16_t stage_cf_start_ms = 400u;  /* ms held before the cutoff starts c
 static uint16_t stage_cf_time_ms = 1500u;  /* ms the close itself takes, start to fully shut (50..8000) */
 static uint8_t stage_l2_cut = 100u;      /* Multi-Sampler Layer 2 (the additive attack layer) cutoff: 100 = open */
 static uint16_t stage_l2_rel_ms;         /* Multi-Sampler Layer 2 fade time override: 0 = bank native (0..4000) */
+static uint8_t stage_body_lvl = 90u;     /* Multi-Sampler calculated soundboard body level, 0..100 (erk_set_body) */
 static uint8_t stage_split_learn;        /* 1 while SCALE held: next key sets split_note */
 static uint8_t stage_split_set;          /* 1 if a key set split_note during this SCALE hold */
 static uint8_t stage_sys_sub;            /* 0 = System, 1 = Tuning, 2 = Shortcuts Help */
@@ -808,9 +810,9 @@ int app_sysex(const uint8_t *p, uint32_t n)
             plat_sysex_send(ack, 7u);
             return 1;
         } else if (cmd == 0x69u && n >= 16u) {
-            /* Live Sampler Tone/Brill/Pad/Curve/Cutoff-Env(+Layer2) update: p[5..14] =
+            /* Live Sampler Tone/Brill/Pad/Curve/Cutoff-Env(+Layer2+Body) update: p[5..14] =
              * tone, brill, pad_lv, pad_br, curve, cf_on, cf_start_lo, cf_start_hi, cf_time_lo, cf_time_hi;
-             * p[15..17] (optional, n>=19) = l2_cut, l2_rel_lo, l2_rel_hi */
+             * p[15..17] (optional, n>=19) = l2_cut, l2_rel_lo, l2_rel_hi; p[18] (optional, n>=20) = body_lvl */
             set.tone     = (uint8_t)clamp((int)(p[5] & 0x7Fu), 0, 3);
             set.brill    = (uint8_t)clamp((int)(p[6] & 0x7Fu), 0, 100);
             set.layer    = (uint8_t)clamp((int)(p[7] & 0x7Fu), 0, 100);
@@ -826,18 +828,23 @@ int app_sysex(const uint8_t *p, uint32_t n)
                 stage_l2_rel_ms = (uint16_t)clamp((int)(p[16] & 0x7Fu) | ((int)(p[17] & 0x7Fu) << 7), 0, 4000);
                 erk_set_layer2((int)stage_l2_cut, (int)stage_l2_rel_ms);
             }
+            if (n >= 20u) {
+                stage_body_lvl = (uint8_t)clamp((int)(p[18] & 0x7Fu), 0, 100);
+                erk_set_body(q15_of((int)stage_body_lvl));
+            }
             syx_ui_dirty = 1u;
             return 1;
         } else if (cmd == 0x6Au && n >= 6u) {
-            /* Live Sampler params GET -> reply 0x6B with the same payload as 0x69 (now 13 bytes) */
-            uint8_t ack[19] = {0xF0u, 0x7Du, 0x4Du, 0x53u, 0x6Bu,
+            /* Live Sampler params GET -> reply 0x6B with the same payload as 0x69 (now 14 bytes) */
+            uint8_t ack[20] = {0xF0u, 0x7Du, 0x4Du, 0x53u, 0x6Bu,
                                 set.tone, set.brill, set.layer, set.lay_tone, set.curve, stage_cf_on,
                                 (uint8_t)(stage_cf_start_ms & 0x7Fu), (uint8_t)((stage_cf_start_ms >> 7) & 0x7Fu),
                                 (uint8_t)(stage_cf_time_ms & 0x7Fu), (uint8_t)((stage_cf_time_ms >> 7) & 0x7Fu),
                                 stage_l2_cut,
                                 (uint8_t)(stage_l2_rel_ms & 0x7Fu), (uint8_t)((stage_l2_rel_ms >> 7) & 0x7Fu),
+                                stage_body_lvl,
                                 0xF7u};
-            plat_sysex_send(ack, 19u);
+            plat_sysex_send(ack, 20u);
             return 1;
         }
     }

@@ -79,6 +79,10 @@ void erk_set_master(int q15);
  * (a low pass, Hz) */
 void erk_set_pad(int level_q15, int attack_ms, int release_ms, int tone_hz);
 int erk_pad_active(void);                     /* pad notes sounding */
+/* the calculated soundboard body (piano-kind banks only): a handful of fixed resonant modes excited at each
+ * note-on, decaying on their own -- the cheap, Salamander-style "computed body" rather than a recorded one.
+ * level_q15 0 = off (no cost at all, same as before this existed) */
+void erk_set_body(int level_q15);
 float erk_room_seconds(int type, int size_q15);   /* the decay the screen shows */
 
 /* what the screen shows (written by the render once a block) */

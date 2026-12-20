@@ -398,6 +398,8 @@ static void pad_on(int key, int vel);
 static void pad_off(int key, int hold);
 static void pad_let_go(int all);
 static void pad_reset(void);
+static void body_excite(int key, int vel);
+static void body_reset(void);
 
 void erk_note_on(int key, int vel)
 {
@@ -417,8 +419,10 @@ void erk_note_on(int key, int vel)
         k = ms_bank_key(mbk, raw_midi, &choke, &mflags);
         if (!k)
             return;
-        if (mbk->kind == MS_KIND_PIANO && raw_midi >= ERK_KEY0 && raw_midi < ERK_KEY0 + ERK_KEYS)
+        if (mbk->kind == MS_KIND_PIANO && raw_midi >= ERK_KEY0 && raw_midi < ERK_KEY0 + ERK_KEYS) {
             pad_on(raw_midi - ERK_KEY0, vel);
+            body_excite(raw_midi - ERK_KEY0, vel);
+        }
         e = &mbk->vel[vel];
         nl = (int)mbk->nlayers;
         key = raw_midi;
@@ -427,6 +431,7 @@ void erk_note_on(int key, int vel)
         if (key < 0 || key >= ERK_KEYS)
             return;
         pad_on(key, vel);
+        body_excite(key, vel);
         if (soft)                                         /* una corda: the hammer meets fewer strings */
             vel = 1 + (vel * (32767 - ((st.una * 6553) >> 15))) / 32768;
         k = &bk->key[key];
@@ -683,6 +688,7 @@ void erk_panic(void)
             vc[i].m = FADE_M;
         }
     pad_panic();
+    body_reset();
 }
 
 void erk_shed(void)
@@ -983,6 +989,7 @@ void erk_init(const erk_bank *b, const erk_cfg *c)
     cfg = *c;
     memset(vc, 0, sizeof vc);
     pad_reset();
+    body_reset();
     bend_q16 = 65536;
 #if !ERK_NO_INTERNAL_FX
     memset(res_buf, 0, sizeof res_buf);
@@ -1363,6 +1370,103 @@ static void pad_block(int32_t *L, int32_t *R)
     }
 }
 
+/* ---------------------------------------------------------------- the body layer: a calculated soundboard
+ * (piano-kind banks only -- erk_note_on gates body_excite() exactly where it gates pad_on()). A handful of fixed
+ * two-pole resonant modes, impulse-excited once a note-on (scaled by velocity and by register, bass notes much
+ * more than treble), decaying on their own into the bus: the Salamander-style "computed body" idea -- a few
+ * resonant filters standing in for the soundboard, instead of measuring or convolving a real one. One shared
+ * bank for every note (a real soundboard is one object, struck by many strings): dirt cheap, BODY_NMODES filters
+ * a block, regardless of how many voices are sounding. Prototyped in Python against real Nord Grand 1 samples
+ * before landing here; level is live (erk_set_body), not saved in the patch, same as erk_set_layer2. */
+#define BODY_NMODES 4
+typedef struct {
+    int32_t a1, a2;              /* Q30 feedback coefficients */
+    int32_t b0;                  /* Q15, normalizes the resonant peak's gain */
+    int32_t gain;                /* Q15, this mode's share of the body */
+    int32_t y1, y2;               /* filter state */
+    int32_t pending;              /* this block's not-yet-applied excitation */
+} bodymode;
+static bodymode bdy[BODY_NMODES];
+static int32_t body_level;        /* Q15: 0 = off, no cost at all (erk_set_body) */
+static int body_ready;
+
+static void body_init_modes(void)
+{
+    static const float F0[BODY_NMODES]   = {92.0f, 165.0f, 230.0f, 310.0f};   /* Hz: typical low soundboard modes */
+    static const float T60[BODY_NMODES]  = {0.45f, 0.30f, 0.22f, 0.15f};      /* s */
+    static const float GAIN[BODY_NMODES] = {1.00f, 0.80f, 0.55f, 0.35f};
+    int i;
+    for (i = 0; i < BODY_NMODES; i++) {
+        float theta = 6.2831853f * F0[i] / (float)ERK_FS;
+        float r = exp2_f(-3.0f * 3.3219281f / (T60[i] * (float)ERK_FS));
+        int32_t q = (int32_t)(theta * (2.0f / 3.14159265f) * 32767.0f);       /* theta's quarter-wave fraction */
+        int32_t s = sinq(q), c = sinq(32767 - q);                             /* sin/cos(theta): theta is tiny */
+        bdy[i].a1 = (int32_t)(2.0f * r * ((float)c / 32767.0f) * 1073741824.0f);
+        bdy[i].a2 = (int32_t)(-(r * r) * 1073741824.0f);
+        bdy[i].b0 = s;                                                       /* sin(theta): else the peak scales ~1/it */
+        bdy[i].gain = (int32_t)(GAIN[i] * 32767.0f);
+        bdy[i].y1 = bdy[i].y2 = bdy[i].pending = 0;
+    }
+    body_ready = 1;
+}
+
+void erk_set_body(int level_q15)
+{
+    body_level = clampi(level_q15, 0, 32767);
+    if (body_level && !body_ready)
+        body_init_modes();
+}
+
+static void body_reset(void)
+{
+    int i;
+    for (i = 0; i < BODY_NMODES; i++)
+        bdy[i].y1 = bdy[i].y2 = bdy[i].pending = 0;
+}
+
+/* one note's impulse into the body (the same f0/register weighting as the Python study this came from): bass
+ * notes excite it hard, the top octaves barely at all. key: 0-based (ERK_KEY0 already subtracted) */
+static void body_excite(int key, int vel)
+{
+    float f0, reg, amp;
+    int32_t amp_q15;
+    int i;
+    if (!body_level)
+        return;
+    f0 = 440.0f * exp2_f((float)(key + ERK_KEY0 - 69) / 12.0f);
+    reg = 1.0f - (f0 - 70.0f) / 500.0f;
+    if (reg < 0.08f) reg = 0.08f;
+    if (reg > 1.0f) reg = 1.0f;
+    amp = ((float)vel / 127.0f) * reg * 2.0f;
+    amp_q15 = (int32_t)(amp * 32767.0f);
+    for (i = 0; i < BODY_NMODES; i++)
+        bdy[i].pending += muls(amp_q15, muls(bdy[i].gain, bdy[i].b0, 15), 15);
+}
+
+/* the body bus, a block: BODY_NMODES two-pole filters, summed mono into both channels */
+static void body_block(int32_t *L, int32_t *R)
+{
+    int i, m;
+    if (!body_level)
+        return;
+    for (i = 0; i < ERK_BLOCK; i++) {
+        int32_t y = 0;
+        for (m = 0; m < BODY_NMODES; m++) {
+            bodymode *b = &bdy[m];
+            int32_t yy = muls(b->a1, b->y1, 30) + muls(b->a2, b->y2, 30) + b->pending;
+            b->pending = 0;
+            b->y2 = b->y1;
+            b->y1 = yy;
+            y += yy;
+        }
+        y = muls(y, body_level, 14);          /* body_level Q15; >>14 (not >>12, MIXSH): a high-Q mode rings up
+                                                * well past its exciting impulse -- calibrated against a bit-exact
+                                                * host simulation so a hard low chord lands under 2^18 a voice */
+        L[i] += y;
+        R[i] += y;
+    }
+}
+
 /* the tone EQ, on the piano before the room: a low shelf (one-pole at 250 Hz) and a high shelf (at 3 kHz) */
 static int32_t eq_l[4], eq_r[4];
 
@@ -1434,6 +1538,7 @@ void erk_render_gain(int32_t *lr, int frames, int32_t master_q12)
         }
 #endif
         pad_block(L, R);                              /* (nothing while no pad note sounds) */
+        body_block(L, R);                             /* (nothing while off: erk_set_body) */
         if (clk_n > 0)
             click_block(L, R);
 #if !ERK_NO_INTERNAL_FX
