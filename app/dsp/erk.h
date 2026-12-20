@@ -25,6 +25,7 @@
 #endif
 #define ERK_RELV 4             /* release-noise voices */
 #define ERK_PADV 8             /* the pad layer's notes (erik37#6: voices of their own, two oscillators each) */
+#define ERK_BODYV 8            /* the (tuned) body layer's notes: one oscillator each, pitched to the key */
 #define ERK_NV (ERK_VOICES + ERK_DYING + ERK_RELV)
 
 enum { ERK_REV_OFF, ERK_REV_CHAMBER, ERK_REV_HALL, ERK_REV_CHURCH };
@@ -79,10 +80,14 @@ void erk_set_master(int q15);
  * (a low pass, Hz) */
 void erk_set_pad(int level_q15, int attack_ms, int release_ms, int tone_hz);
 int erk_pad_active(void);                     /* pad notes sounding */
-/* the calculated soundboard body (piano-kind banks only): a handful of fixed resonant modes excited at each
- * note-on, decaying on their own -- the cheap, Salamander-style "computed body" rather than a recorded one.
- * level_q15 0 = off (no cost at all, same as before this existed) */
-void erk_set_body(int level_q15);
+/* WOOD (piano-kind banks only): a handful of fixed resonant modes excited at each note-on, decaying on their own
+ * -- the cheap, Salamander-style "computed body" rather than a recorded one, at fixed pitches regardless of the
+ * key struck. level_q15 0 = off (no cost at all, same as before this existed) */
+void erk_set_wood(int level_q15);
+/* BODY (piano-kind banks only): one small harmonic wavetable a note, pitched to the key struck and enveloped like
+ * the pad layer (attack/release ms, a low pass tone_hz) -- the Rhodes engine's body-loop trick (eng_ep.c),
+ * reused here: unlike WOOD it tracks the note and dies with it, so it can't linger as a fixed drone */
+void erk_set_body(int level_q15, int attack_ms, int release_ms, int tone_hz);
 float erk_room_seconds(int type, int size_q15);   /* the decay the screen shows */
 
 /* what the screen shows (written by the render once a block) */

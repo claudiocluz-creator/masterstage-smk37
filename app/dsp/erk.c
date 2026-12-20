@@ -398,8 +398,13 @@ static void pad_on(int key, int vel);
 static void pad_off(int key, int hold);
 static void pad_let_go(int all);
 static void pad_reset(void);
-static void body_excite(int key, int vel);
-static void body_reset(void);
+static void wood_excite(int key, int vel);
+static void wood_reset(void);
+static void body2_on(int key, int vel);
+static void body2_off(int key, int hold);
+static void body2_let_go(int all);
+static void body2_reset(void);
+static void body2_panic(void);
 
 void erk_note_on(int key, int vel)
 {
@@ -421,7 +426,8 @@ void erk_note_on(int key, int vel)
             return;
         if (mbk->kind == MS_KIND_PIANO && raw_midi >= ERK_KEY0 && raw_midi < ERK_KEY0 + ERK_KEYS) {
             pad_on(raw_midi - ERK_KEY0, vel);
-            body_excite(raw_midi - ERK_KEY0, vel);
+            wood_excite(raw_midi - ERK_KEY0, vel);
+            body2_on(raw_midi - ERK_KEY0, vel);
         }
         e = &mbk->vel[vel];
         nl = (int)mbk->nlayers;
@@ -431,7 +437,8 @@ void erk_note_on(int key, int vel)
         if (key < 0 || key >= ERK_KEYS)
             return;
         pad_on(key, vel);
-        body_excite(key, vel);
+        wood_excite(key, vel);
+        body2_on(key, vel);
         if (soft)                                         /* una corda: the hammer meets fewer strings */
             vel = 1 + (vel * (32767 - ((st.una * 6553) >> 15))) / 32768;
         k = &bk->key[key];
@@ -597,8 +604,10 @@ void erk_note_off(int key)
 {
     int i;
     int match_key = mbk ? key : (key - ERK_KEY0);
-    if (key >= ERK_KEY0 && key < ERK_KEY0 + ERK_KEYS)
+    if (key >= ERK_KEY0 && key < ERK_KEY0 + ERK_KEYS) {
         pad_off(key - ERK_KEY0, sus || key_sost(key - ERK_KEY0));
+        body2_off(key - ERK_KEY0, sus || key_sost(key - ERK_KEY0));
+    }
     for (i = 0; i < ERK_VOICES + ERK_DYING; i++) {
         voice *v = &vc[i];
         if (v->key == match_key && v->state == V_ON) {
@@ -629,6 +638,7 @@ void erk_sustain(int val)
             if (vc[i].state == V_SUST && !(vc[i].flags & F_SOST))
                 release(&vc[i]);
         pad_let_go(0);
+        body2_let_go(0);
     }
     sus = on;
     erk_sus_q15 = sus_lvl;
@@ -656,8 +666,10 @@ void erk_sostenuto(int on)
                 if (vc[i].state == V_SUST && !sus)
                     release(&vc[i]);
             }
-        if (!sus)
+        if (!sus) {
             pad_let_go(0);
+            body2_let_go(0);
+        }
     }
     sost = on;
 }
@@ -676,6 +688,7 @@ void erk_all_off(void)
         if (vc[i].state == V_ON || vc[i].state == V_SUST)
             release(&vc[i]);
     pad_let_go(1);
+    body2_let_go(1);
 }
 
 static void pad_panic(void);
@@ -688,7 +701,8 @@ void erk_panic(void)
             vc[i].m = FADE_M;
         }
     pad_panic();
-    body_reset();
+    wood_reset();
+    body2_panic();
 }
 
 void erk_shed(void)
@@ -989,7 +1003,8 @@ void erk_init(const erk_bank *b, const erk_cfg *c)
     cfg = *c;
     memset(vc, 0, sizeof vc);
     pad_reset();
-    body_reset();
+    wood_reset();
+    body2_reset();
     bend_q16 = 65536;
 #if !ERK_NO_INTERNAL_FX
     memset(res_buf, 0, sizeof res_buf);
@@ -1370,68 +1385,69 @@ static void pad_block(int32_t *L, int32_t *R)
     }
 }
 
-/* ---------------------------------------------------------------- the body layer: a calculated soundboard
- * (piano-kind banks only -- erk_note_on gates body_excite() exactly where it gates pad_on()). A handful of fixed
- * two-pole resonant modes, impulse-excited once a note-on (scaled by velocity and by register, bass notes much
- * more than treble), decaying on their own into the bus: the Salamander-style "computed body" idea -- a few
- * resonant filters standing in for the soundboard, instead of measuring or convolving a real one. One shared
- * bank for every note (a real soundboard is one object, struck by many strings): dirt cheap, BODY_NMODES filters
- * a block, regardless of how many voices are sounding. Prototyped in Python against real Nord Grand 1 samples
- * before landing here; level is live (erk_set_body), not saved in the patch, same as erk_set_layer2. */
-#define BODY_NMODES 4
+/* ---------------------------------------------------------------- WOOD: a calculated soundboard (piano-kind
+ * banks only -- erk_note_on gates wood_excite() exactly where it gates pad_on()). A handful of fixed two-pole
+ * resonant modes, impulse-excited once a note-on (scaled by velocity and by register, bass notes much more than
+ * treble), decaying on their own into the bus: the Salamander-style "computed body" idea -- a few resonant
+ * filters standing in for the soundboard, instead of measuring or convolving a real one. Always at the SAME
+ * pitches regardless of the key struck (that's what tells it apart from BODY, below): one shared bank for every
+ * note (a real soundboard is one object, struck by many strings), dirt cheap, WOOD_NMODES filters a block,
+ * regardless of how many voices are sounding. Prototyped in Python against real Nord Grand 1 samples before
+ * landing here; level is live (erk_set_wood), not saved in the patch, same as erk_set_layer2. */
+#define WOOD_NMODES 4
 typedef struct {
     int32_t a1, a2;              /* Q30 feedback coefficients */
     int32_t b0;                  /* Q15, normalizes the resonant peak's gain */
     int32_t gain;                /* Q15, this mode's share of the body */
     int32_t y1, y2;               /* filter state */
     int32_t pending;              /* this block's not-yet-applied excitation */
-} bodymode;
-static bodymode bdy[BODY_NMODES];
-static int32_t body_level;        /* Q15: 0 = off, no cost at all (erk_set_body) */
-static int body_ready;
+} woodmode;
+static woodmode wud[WOOD_NMODES];
+static int32_t wood_level;        /* Q15: 0 = off, no cost at all (erk_set_wood) */
+static int wood_ready;
 
-static void body_init_modes(void)
+static void wood_init_modes(void)
 {
-    static const float F0[BODY_NMODES]   = {92.0f, 165.0f, 230.0f, 310.0f};   /* Hz: typical low soundboard modes */
-    static const float T60[BODY_NMODES]  = {0.45f, 0.30f, 0.22f, 0.15f};      /* s */
-    static const float GAIN[BODY_NMODES] = {1.00f, 0.80f, 0.55f, 0.35f};
+    static const float F0[WOOD_NMODES]   = {92.0f, 165.0f, 230.0f, 310.0f};   /* Hz: typical low soundboard modes */
+    static const float T60[WOOD_NMODES]  = {0.45f, 0.30f, 0.22f, 0.15f};      /* s */
+    static const float GAIN[WOOD_NMODES] = {1.00f, 0.80f, 0.55f, 0.35f};
     int i;
-    for (i = 0; i < BODY_NMODES; i++) {
+    for (i = 0; i < WOOD_NMODES; i++) {
         float theta = 6.2831853f * F0[i] / (float)ERK_FS;
         float r = exp2_f(-3.0f * 3.3219281f / (T60[i] * (float)ERK_FS));
         int32_t q = (int32_t)(theta * (2.0f / 3.14159265f) * 32767.0f);       /* theta's quarter-wave fraction */
         int32_t s = sinq(q), c = sinq(32767 - q);                             /* sin/cos(theta): theta is tiny */
-        bdy[i].a1 = (int32_t)(2.0f * r * ((float)c / 32767.0f) * 1073741824.0f);
-        bdy[i].a2 = (int32_t)(-(r * r) * 1073741824.0f);
-        bdy[i].b0 = s;                                                       /* sin(theta): else the peak scales ~1/it */
-        bdy[i].gain = (int32_t)(GAIN[i] * 32767.0f);
-        bdy[i].y1 = bdy[i].y2 = bdy[i].pending = 0;
+        wud[i].a1 = (int32_t)(2.0f * r * ((float)c / 32767.0f) * 1073741824.0f);
+        wud[i].a2 = (int32_t)(-(r * r) * 1073741824.0f);
+        wud[i].b0 = s;                                                       /* sin(theta): else the peak scales ~1/it */
+        wud[i].gain = (int32_t)(GAIN[i] * 32767.0f);
+        wud[i].y1 = wud[i].y2 = wud[i].pending = 0;
     }
-    body_ready = 1;
+    wood_ready = 1;
 }
 
-void erk_set_body(int level_q15)
+void erk_set_wood(int level_q15)
 {
-    body_level = clampi(level_q15, 0, 32767);
-    if (body_level && !body_ready)
-        body_init_modes();
+    wood_level = clampi(level_q15, 0, 32767);
+    if (wood_level && !wood_ready)
+        wood_init_modes();
 }
 
-static void body_reset(void)
+static void wood_reset(void)
 {
     int i;
-    for (i = 0; i < BODY_NMODES; i++)
-        bdy[i].y1 = bdy[i].y2 = bdy[i].pending = 0;
+    for (i = 0; i < WOOD_NMODES; i++)
+        wud[i].y1 = wud[i].y2 = wud[i].pending = 0;
 }
 
-/* one note's impulse into the body (the same f0/register weighting as the Python study this came from): bass
+/* one note's impulse into the wood (the same f0/register weighting as the Python study this came from): bass
  * notes excite it hard, the top octaves barely at all. key: 0-based (ERK_KEY0 already subtracted) */
-static void body_excite(int key, int vel)
+static void wood_excite(int key, int vel)
 {
     float f0, reg, amp;
     int32_t amp_q15;
     int i;
-    if (!body_level)
+    if (!wood_level)
         return;
     f0 = 440.0f * exp2_f((float)(key + ERK_KEY0 - 69) / 12.0f);
     reg = 1.0f - (f0 - 70.0f) / 500.0f;
@@ -1439,31 +1455,205 @@ static void body_excite(int key, int vel)
     if (reg > 1.0f) reg = 1.0f;
     amp = ((float)vel / 127.0f) * reg * 2.0f;
     amp_q15 = (int32_t)(amp * 32767.0f);
-    for (i = 0; i < BODY_NMODES; i++)
-        bdy[i].pending += muls(amp_q15, muls(bdy[i].gain, bdy[i].b0, 15), 15);
+    for (i = 0; i < WOOD_NMODES; i++)
+        wud[i].pending += muls(amp_q15, muls(wud[i].gain, wud[i].b0, 15), 15);
 }
 
-/* the body bus, a block: BODY_NMODES two-pole filters, summed mono into both channels */
-static void body_block(int32_t *L, int32_t *R)
+/* the wood bus, a block: WOOD_NMODES two-pole filters, summed mono into both channels */
+static void wood_block(int32_t *L, int32_t *R)
 {
     int i, m;
-    if (!body_level)
+    if (!wood_level)
         return;
     for (i = 0; i < ERK_BLOCK; i++) {
         int32_t y = 0;
-        for (m = 0; m < BODY_NMODES; m++) {
-            bodymode *b = &bdy[m];
+        for (m = 0; m < WOOD_NMODES; m++) {
+            woodmode *b = &wud[m];
             int32_t yy = muls(b->a1, b->y1, 30) + muls(b->a2, b->y2, 30) + b->pending;
             b->pending = 0;
             b->y2 = b->y1;
             b->y1 = yy;
             y += yy;
         }
-        y = muls(y, body_level, 14);          /* body_level Q15; >>14 (not >>12, MIXSH): a high-Q mode rings up
+        y = muls(y, wood_level, 14);          /* wood_level Q15; >>14 (not >>12, MIXSH): a high-Q mode rings up
                                                 * well past its exciting impulse -- calibrated against a bit-exact
                                                 * host simulation so a hard low chord lands under 2^18 a voice */
         L[i] += y;
         R[i] += y;
+    }
+}
+
+/* ---------------------------------------------------------------- BODY: a tuned body, one oscillator a note
+ * (piano-kind banks only, same gating as WOOD/pad). Unlike WOOD, this one tracks the struck key's own pitch and
+ * dies with the note -- the Rhodes engine's trick (eng_ep.c's EP_BODY_LUT body-loop layer), reused here: a tiny
+ * 64-point harmonic wavetable (borrowed from EP's "Mark I, woody 1st+2nd+5th" preset) played at the note's own
+ * frequency, enveloped exactly like the pad layer (attack/release/tone), rolled off toward the treble by the same
+ * register weighting as WOOD so it stays the "grave amadeirada" rather than a thin high buzz. */
+static const int8_t BODY_WOOD_TBL[64] = {
+      0, 24, 46, 65, 80, 90, 96, 98, 97, 94, 90, 86, 82, 78, 72, 65,
+     56, 45, 34, 24, 15,  8,  3, -1, -4, -7,-11,-17,-24,-33,-43,-53,
+    -62,-70,-77,-82,-86,-89,-91,-93,-94,-94,-93,-90,-85,-78,-69,-59,
+    -48,-38,-29,-22,-17,-14,-13,-13,-14,-15,-16,-16,-14,-11, -7, -3
+};
+enum { BV_FREE, BV_ON, BV_SUST, BV_REL };
+typedef struct {
+    uint32_t ph, inc;
+    uint32_t env;               /* Q30 */
+    int32_t g;                  /* the gain as last applied, Q30 */
+    int32_t amp;                /* Q15: velocity x register */
+    uint8_t key, state, fast;
+} bodyv;
+static bodyv bv[ERK_BODYV];
+static struct {
+    volatile int32_t level;     /* Q15: 0 off */
+    volatile uint32_t att, rel; /* Q30: the attack's step a block, the release's factor a block */
+    volatile int32_t lp;        /* the bus's low pass, Q15 */
+} body2 = {0, 1u << 28, 1040000000u, 7000};
+static int32_t body2_yl, body2_yr;
+
+void erk_set_body(int level_q15, int attack_ms, int release_ms, int tone_hz)
+{
+    float a = (float)clampi(attack_ms, 2, 2000), r = (float)clampi(release_ms, 20, 6000);
+    float fc = (float)clampi(tone_hz, 200, 12000);
+    body2.att = (uint32_t)(1073741824.0f * (float)ERK_BLOCK * 1000.0f / (a * (float)ERK_FS));
+    body2.rel = (uint32_t)(1073741824.0f * exp2_f(-3.0f * 3.3219281f * (float)ERK_BLOCK * 1000.0f / (r * (float)ERK_FS)));
+    body2.lp = (int32_t)(32767.0f * (1.0f - exp2_f(-6.2831853f * 1.4426950f * fc / (float)ERK_FS)));
+    body2.level = clampi(level_q15, 0, 32767);
+}
+
+static void body2_reset(void)
+{
+    memset(bv, 0, sizeof bv);
+    body2_yl = body2_yr = 0;
+}
+
+static void body2_on(int key, int vel)
+{
+    bodyv *p = 0;
+    int i;
+    float f0, reg;
+    if (!body2.level)
+        return;
+    for (i = 0; i < ERK_BODYV && !p; i++)                 /* the same key again: it goes on (no restart) */
+        if (bv[i].state != BV_FREE && bv[i].key == key)
+            p = &bv[i];
+    for (i = 0; i < ERK_BODYV && !p; i++)
+        if (bv[i].state == BV_FREE) {
+            p = &bv[i];
+            memset(p, 0, sizeof *p);
+        }
+    if (!p) {                                             /* all busy: the faintest, let-go ones first */
+        for (i = 0; i < ERK_BODYV; i++) {
+            uint32_t e = bv[i].env >> (bv[i].state == BV_REL ? 2 : 0);
+            if (!p || e < (p->env >> (p->state == BV_REL ? 2 : 0)))
+                p = &bv[i];
+        }
+    }
+    f0 = 440.0f * exp2_f((float)(key + ERK_KEY0 - 69) / 12.0f);
+    reg = 1.0f - (f0 - 70.0f) / 500.0f;
+    if (reg < 0.04f) reg = 0.04f;
+    if (reg > 1.0f) reg = 1.0f;
+    p->inc = (uint32_t)(f0 * (4294967296.0f / (float)ERK_FS));
+    p->amp = (int32_t)(((16384 + vel * 129) * reg));      /* velocity (0.5..1) x register (bass-weighted) */
+    p->key = (uint8_t)key;
+    p->fast = 0;
+    p->state = BV_ON;
+}
+
+static void body2_off(int key, int hold)
+{
+    int i;
+    for (i = 0; i < ERK_BODYV; i++)
+        if (bv[i].state == BV_ON && bv[i].key == key)
+            bv[i].state = (uint8_t)(hold ? BV_SUST : BV_REL);
+}
+
+static void body2_let_go(int all)
+{
+    int i;
+    for (i = 0; i < ERK_BODYV; i++)
+        if ((bv[i].state == BV_SUST && (all || !key_sost(bv[i].key))) || (all && bv[i].state == BV_ON))
+            bv[i].state = BV_REL;
+}
+
+static void body2_panic(void)
+{
+    int i;
+    for (i = 0; i < ERK_BODYV; i++)
+        if (bv[i].state != BV_FREE) {
+            bv[i].state = BV_REL;
+            bv[i].fast = 1;
+        }
+}
+
+/* one BODY note's block: a single 64-point wavetable oscillator, linearly interpolated, ramped to its target
+ * gain over the block (same shape as pad_run, one oscillator instead of two) */
+static __attribute__((noinline)) void body2_run(bodyv *p, int32_t *L, int32_t *R, int32_t dg, uint32_t inc)
+{
+    uint32_t a = p->ph;
+    int32_t g = p->g;
+    int i;
+    for (i = 0; i < ERK_BLOCK; i++) {
+        int32_t ia = (int32_t)(a >> 26);
+        int32_t x0 = (int32_t)BODY_WOOD_TBL[ia] << 8, x1 = (int32_t)BODY_WOOD_TBL[(ia + 1) & 63] << 8;
+        int32_t x = x0 + (((x1 - x0) * (int32_t)((a >> 18) & 255u)) >> 8);   /* int8 table -> int16-ish scale */
+        a += inc;
+        g += dg;
+        L[i] += (x * (g >> 15)) >> MIXSH;
+        R[i] += (x * (g >> 15)) >> MIXSH;
+    }
+    p->ph = a;
+    p->g = g;
+}
+
+static __attribute__((noinline)) void body2_mix(const int32_t *pl, const int32_t *pr, int32_t *L, int32_t *R, int32_t a)
+{
+    int i;
+    int32_t yl = body2_yl, yr = body2_yr;
+    for (i = 0; i < ERK_BLOCK; i++) {
+        yl += (((pl[i] - yl) >> 5) * a) >> 10;
+        yr += (((pr[i] - yr) >> 5) * a) >> 10;
+        L[i] += yl;
+        R[i] += yr;
+    }
+    body2_yl = yl;
+    body2_yr = yr;
+}
+
+static void body2_block(int32_t *L, int32_t *R)
+{
+    int32_t pl[ERK_BLOCK], pr[ERK_BLOCK];
+    int i, any = 0;
+    for (i = 0; i < ERK_BODYV; i++) {
+        bodyv *p = &bv[i];
+        int32_t tg;
+        if (p->state == BV_FREE)
+            continue;
+        if (p->state == BV_REL)
+            p->env = mulq30(p->env, p->fast ? FADE_M : body2.rel);
+        else {
+            p->env += body2.att;
+            if (p->env > (1u << 30))
+                p->env = 1u << 30;
+        }
+        tg = (int32_t)(((((((p->env >> 15) * (uint32_t)p->amp) >> 15) * (uint32_t)body2.level) >> 15) * 8192u) >> 15);
+        if (!any) {
+            memset(pl, 0, sizeof pl);
+            memset(pr, 0, sizeof pr);
+            any = 1;
+        }
+        body2_run(p, pl, pr, ((tg << 15) - p->g) / ERK_BLOCK, p->inc);
+        if (p->state == BV_REL && p->env < (1u << 16))
+            p->state = BV_FREE;
+    }
+    if (!any && body2_yl > -64 && body2_yl < 64 && body2_yr > -64 && body2_yr < 64)
+        body2_yl = body2_yr = 0;
+    if (any || body2_yl || body2_yr) {
+        if (!any) {
+            memset(pl, 0, sizeof pl);
+            memset(pr, 0, sizeof pr);
+        }
+        body2_mix(pl, pr, L, R, body2.lp);
     }
 }
 
@@ -1538,7 +1728,8 @@ void erk_render_gain(int32_t *lr, int frames, int32_t master_q12)
         }
 #endif
         pad_block(L, R);                              /* (nothing while no pad note sounds) */
-        body_block(L, R);                             /* (nothing while off: erk_set_body) */
+        wood_block(L, R);                             /* (nothing while off: erk_set_wood) */
+        body2_block(L, R);                            /* (nothing while off: erk_set_body) */
         if (clk_n > 0)
             click_block(L, R);
 #if !ERK_NO_INTERNAL_FX

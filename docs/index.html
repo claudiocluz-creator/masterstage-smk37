@@ -893,8 +893,12 @@
           <input type="range" id="smpL2Rel" min="0" max="4000" step="50" value="0"><span class="val" id="smpL2RelV">0</span>
         </div>
         <div class="row" style="margin-top:10px;border-top:1px solid var(--border);padding-top:10px;">
-          <label>Corpo Calculado (ressonância do tampo)</label>
-          <input type="range" id="smpBody" min="0" max="100" step="1" value="90"><span class="val" id="smpBodyV">90</span>
+          <label>WOOD (ressonância fixa do tampo)</label>
+          <input type="range" id="smpWood" min="0" max="100" step="1" value="90"><span class="val" id="smpWoodV">90</span>
+        </div>
+        <div class="row">
+          <label>BODY (corpo afinado por nota)</label>
+          <input type="range" id="smpBody" min="0" max="100" step="1" value="70"><span class="val" id="smpBodyV">70</span>
         </div>
         <div style="font-size:12px;color:var(--dim);margin-top:5px;">Envia em tempo real via USB-MIDI (cmd 0x69); ao abrir esta aba com o pedal conectado, os valores atuais do pedal são lidos automaticamente (cmd 0x6A).</div>
       </div>
@@ -1087,7 +1091,12 @@ function onMidiMsg(ev) {
         l2Log = ` l2Cut=${l2Cut} l2Rel=${l2Rel}`;
       }
       if (d.length >= 20) {
-        const body = d[18];
+        const wood = d[18];
+        $('smpWood').value = wood; $('smpWoodV').textContent = wood;
+        l2Log += ` wood=${wood}`;
+      }
+      if (d.length >= 21) {
+        const body = d[19];
         $('smpBody').value = body; $('smpBodyV').textContent = body;
         l2Log += ` body=${body}`;
       }
@@ -1808,17 +1817,17 @@ function sendSamplerLive() {
   const cfOn = $('smpCfOn').checked ? 1 : 0;
   const cfAt = +$('smpCfAt').value, cfTm = +$('smpCfTm').value;
   const l2Cut = +$('smpL2Cut').value, l2Rel = +$('smpL2Rel').value;
-  const body = +$('smpBody').value;
+  const wood = +$('smpWood').value, body = +$('smpBody').value;
   midiOut.send([0xF0, 0x7D, 0x4D, 0x53, 0x69, tone, brill, padLv, padBr, curve, cfOn,
                 cfAt & 0x7F, (cfAt >> 7) & 0x7F, cfTm & 0x7F, (cfTm >> 7) & 0x7F,
-                l2Cut & 0x7F, l2Rel & 0x7F, (l2Rel >> 7) & 0x7F, body & 0x7F, 0xF7]);
+                l2Cut & 0x7F, l2Rel & 0x7F, (l2Rel >> 7) & 0x7F, wood & 0x7F, body & 0x7F, 0xF7]);
 }
 $('smpTone').onchange = sendSamplerLive;
 $('smpCurve').onchange = sendSamplerLive;
 $('smpCfOn').onchange = sendSamplerLive;
 [['smpBrill', 'smpBrillV'], ['smpPadLv', 'smpPadLvV'], ['smpPadBr', 'smpPadBrV'],
  ['smpCfAt', 'smpCfAtV'], ['smpCfTm', 'smpCfTmV'],
- ['smpL2Cut', 'smpL2CutV'], ['smpL2Rel', 'smpL2RelV'], ['smpBody', 'smpBodyV']].forEach(([id, vid]) => {
+ ['smpL2Cut', 'smpL2CutV'], ['smpL2Rel', 'smpL2RelV'], ['smpWood', 'smpWoodV'], ['smpBody', 'smpBodyV']].forEach(([id, vid]) => {
   $(id).oninput = () => { $(vid).textContent = $(id).value; sendSamplerLive(); };
 });
 
