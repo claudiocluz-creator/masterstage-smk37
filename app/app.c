@@ -811,6 +811,14 @@ int app_sysex(const uint8_t *p, uint32_t n)
                 piano_bank_is_m1 = MS_LOCAL_NPRESETS - 1u;
                 stage_preset_idx[ENG_SAMPLER] = MS_LOCAL_NPRESETS - 1u;
 #endif
+                if (usb_msb_pos <= USER_BANK_HI - USER_BANK_LO) {   /* persist it too, no SD card needed: a
+                     * power cycle still finds it (user_bank_try, app_init) -- too big just stays RAM-only
+                     * for this session, same as before this was added */
+                    uint32_t off;
+                    for (off = 0u; off < usb_msb_pos; off += 0x1000u)
+                        (void)plat_data_erase(USER_BANK_LO + off);
+                    (void)plat_data_write(USER_BANK_LO, sd_loader_arena_ptr(), usb_msb_pos);
+                }
                 syx_ui_dirty = 1u;
                 ack[5] = 1u;
             }
