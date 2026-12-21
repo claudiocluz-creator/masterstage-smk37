@@ -90,9 +90,10 @@ void erk_set_wood(int level_q15);
  * long it takes to settle from its attack peak down to sustain_pct (0..100; 0 = dies away to nothing even while
  * the note's still held, 100 = never decays, holds at full for as long as it's down), then release_ms after
  * note-off same as before. Its own tone is a peaking/bell EQ (freq_hz 60..6000, gain_db -15..+15, q_x10 3..50
- * i.e. Q 0.3..5.0) that bumps one frequency and its neighbors, rather than a plain open/closed lowpass */
+ * i.e. Q 0.3..5.0) that bumps one frequency and its neighbors, rather than a plain open/closed lowpass -- plus,
+ * after that EQ, a plain one-pole lowpass cutoff (cutoff_hz 200..10000) to just open or close the whole thing */
 void erk_set_body(int level_q15, int attack_ms, int decay_ms, int sustain_pct, int release_ms,
-                  int freq_hz, int gain_db, int q_x10);
+                  int freq_hz, int gain_db, int q_x10, int cutoff_hz);
 /* the raw sampled voices' own output level (Nord etc.), independent of WOOD and BODY, which are their own
  * separate buses and keep sounding at their own level even if this is turned all the way down */
 void erk_set_sample_level(int level_q15);

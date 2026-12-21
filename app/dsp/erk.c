@@ -1507,6 +1507,9 @@ typedef struct {
     int32_t g;                  /* the gain as last applied, Q30 */
     int32_t amp;                /* Q15: velocity x register */
     uint8_t key, state, fast;
+    uint8_t peaked;             /* attack has reached the top once: decay-to-sustain from here, not "< 1<<30" --
+                                  * BV_SUST is a different thing (the sustain *pedal*), so env alone can't tell
+                                  * attack-in-progress from decayed-below-the-peak-afterwards */
 } bodyv;
 static bodyv bv[ERK_BODYV];
 static struct {
@@ -1516,8 +1519,10 @@ static struct {
     volatile int32_t sus;       /* Q30: the sustain target level, 0 (dies away even held) .. 1<<30 (never decays) */
     volatile int32_t b0, b1, b2; /* the bus's peaking EQ, feedforward, Q15 */
     volatile int32_t a1, a2;     /* ... and its feedback, Q28 (erk_set_body) */
-} body2 = {0, 1u << 28, 1040000000u, 1u << 28, 1 << 28, 32768, 0, 0, 0, 0};
+    volatile int32_t lp_a;       /* the cutoff after that: a plain one-pole lowpass's pole, Q15 */
+} body2 = {0, 1u << 28, 1040000000u, 1u << 28, 1 << 28, 32768, 0, 0, 0, 0, 0};
 static int32_t body2_fx1, body2_fx2, body2_fy1, body2_fy2;   /* the EQ's own state (mono: L and R stay identical) */
+static int32_t body2_lpz;                                    /* the cutoff's own one-pole state */
 
 /* a peaking/bell EQ (RBJ cookbook) standing in for "tone": freq_hz (60..6000, the center it bumps), gain_db
  * (-15..+15, how much; 0 = flat/no-op), q_x10 (Q*10, 3..50 i.e. 0.3..5.0, how wide the bump is) -- "destacar uma
@@ -1531,15 +1536,16 @@ static int32_t body2_fx1, body2_fx2, body2_fy1, body2_fy2;   /* the EQ's own sta
  * just toward sustain instead of toward 0), so it both decays AND holds there with the same bit of math: once
  * env reaches the target the difference is 0 and nothing more happens, for as long as the key's still down. */
 void erk_set_body(int level_q15, int attack_ms, int decay_ms, int sustain_pct, int release_ms,
-                  int freq_hz, int gain_db, int q_x10)
+                  int freq_hz, int gain_db, int q_x10, int cutoff_hz)
 {
     /* release goes up to 20s: long enough that, for anything but an unusually long-held note, BODY simply never
      * gets to its release phase at all -- which is what "the knob at max keeps it sounding the whole time the
-     * note's held" actually means here, since a held note (state BV_ON/BV_SUST) never decays on its own; only a
-     * note-off starts the countdown this release time controls. */
+     * note's held" actually means here, since a note-off (not the state it was in before) is what starts the
+     * countdown this release time controls. */
     float a = (float)clampi(attack_ms, 2, 2000), d = (float)clampi(decay_ms, 10, 8000);
     float r = (float)clampi(release_ms, 20, 20000);
     float fc = (float)clampi(freq_hz, 60, 6000);
+    float co = (float)clampi(cutoff_hz, 200, 10000);          /* the EQ's own center, vs. the cutoff after it */
     float Q = (float)clampi(q_x10, 3, 50) * 0.1f;
     float gdb = (float)clampi(gain_db, -15, 15);
     float A = exp2_f(gdb * 3.3219281f / 40.0f);              /* 10^(gain/40): log2(10) == 3.3219281 */
@@ -1558,13 +1564,14 @@ void erk_set_body(int level_q15, int attack_ms, int decay_ms, int sustain_pct, i
     body2.b2 = (int32_t)(32768.0f * b2 / a0);
     body2.a1 = (int32_t)(268435456.0f * a1 / a0);            /* Q28: a1/a2 can near +-2, Q30 would risk overflow */
     body2.a2 = (int32_t)(268435456.0f * a2 / a0);
+    body2.lp_a = (int32_t)(32768.0f * exp2_f(-6.2831853f * co * 1.4426950f / (float)ERK_FS));
     body2.level = clampi(level_q15, 0, 32767);
 }
 
 static void body2_reset(void)
 {
     memset(bv, 0, sizeof bv);
-    body2_fx1 = body2_fx2 = body2_fy1 = body2_fy2 = 0;
+    body2_fx1 = body2_fx2 = body2_fy1 = body2_fy2 = body2_lpz = 0;
 }
 
 static void body2_on(int key, int vel)
@@ -1588,6 +1595,7 @@ static void body2_on(int key, int vel)
             if (!p || e < (p->env >> (p->state == BV_REL ? 2 : 0)))
                 p = &bv[i];
         }
+        p->peaked = 0;                                    /* stolen from another note: attack from the start */
     }
     f0 = 440.0f * exp2_f((float)(key + ERK_KEY0 - 69) / 12.0f);
     reg = 1.0f - (f0 - 70.0f) / 500.0f;
@@ -1649,7 +1657,7 @@ static __attribute__((noinline)) void body2_run(bodyv *p, int32_t *out, int32_t 
  * needs to run once a block, mono, same as WOOD's single shared bank -- then the one result goes to both channels */
 static __attribute__((noinline)) void body2_mix(const int32_t *pl, int32_t *L, int32_t *R)
 {
-    int32_t x1 = body2_fx1, x2 = body2_fx2, y1 = body2_fy1, y2 = body2_fy2;
+    int32_t x1 = body2_fx1, x2 = body2_fx2, y1 = body2_fy1, y2 = body2_fy2, lpz = body2_lpz;
     int i;
     for (i = 0; i < ERK_BLOCK; i++) {
         int32_t x0 = pl[i];
@@ -1657,10 +1665,11 @@ static __attribute__((noinline)) void body2_mix(const int32_t *pl, int32_t *L, i
                   - muls(body2.a1, y1, 28) - muls(body2.a2, y2, 28);
         x2 = x1; x1 = x0;
         y2 = y1; y1 = y;
-        L[i] += y;
-        R[i] += y;
+        lpz += muls(y - lpz, 32768 - body2.lp_a, 15);        /* the cutoff: a plain one-pole lowpass, after the EQ */
+        L[i] += lpz;
+        R[i] += lpz;
     }
-    body2_fx1 = x1; body2_fx2 = x2; body2_fy1 = y1; body2_fy2 = y2;
+    body2_fx1 = x1; body2_fx2 = x2; body2_fy1 = y1; body2_fy2 = y2; body2_lpz = lpz;
 }
 
 static void body2_block(int32_t *L, int32_t *R)
@@ -1674,10 +1683,12 @@ static void body2_block(int32_t *L, int32_t *R)
             continue;
         if (p->state == BV_REL)
             p->env = mulq30(p->env, p->fast ? FADE_M : body2.rel);
-        else if (p->env < (1u << 30)) {               /* attack: ramping up to the peak */
+        else if (!p->peaked) {                        /* attack: ramping up to the peak */
             p->env += body2.att;
-            if (p->env > (1u << 30))
+            if (p->env >= (1u << 30)) {
                 p->env = 1u << 30;
+                p->peaked = 1;
+            }
         } else {                                       /* decay, then hold at sustain for as long as it's down */
             int32_t diff = body2.sus - (int32_t)p->env;
             p->env = (uint32_t)((int32_t)p->env + muls(diff, (int32_t)body2.dec, 30));
@@ -1691,9 +1702,10 @@ static void body2_block(int32_t *L, int32_t *R)
         if (p->state == BV_REL && p->env < (1u << 16))
             p->state = BV_FREE;
     }
-    if (!any && body2_fy1 > -64 && body2_fy1 < 64 && body2_fy2 > -64 && body2_fy2 < 64)
-        body2_fx1 = body2_fx2 = body2_fy1 = body2_fy2 = 0;
-    if (any || body2_fy1 || body2_fy2) {
+    if (!any && body2_fy1 > -64 && body2_fy1 < 64 && body2_fy2 > -64 && body2_fy2 < 64 &&
+        body2_lpz > -64 && body2_lpz < 64)
+        body2_fx1 = body2_fx2 = body2_fy1 = body2_fy2 = body2_lpz = 0;
+    if (any || body2_fy1 || body2_fy2 || body2_lpz) {
         if (!any)
             memset(pm, 0, sizeof pm);
         body2_mix(pm, L, R);

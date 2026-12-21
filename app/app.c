@@ -224,6 +224,7 @@ static uint8_t stage_body_rel = 40u;
 static uint8_t stage_body_freq = 55u;
 static uint8_t stage_body_gain = 75u;
 static uint8_t stage_body_q = 43u;
+static uint8_t stage_body_cut = 100u;
 
 /* the pad layer's knobs (0..100) as the engine takes them: the level squared (50 is -12 dB of 100), the attack
  * 0.02 .. 2 s, the release 0.1 .. 4 s, the tone 300 Hz .. 8 kHz, each on a log scale */
@@ -239,6 +240,7 @@ static int body_rel_ms(int v) { return (int)(50.0f * fpow(400.0f, v / 100.0f) + 
 static int body_freq_hz(int v) { return (int)(60.0f * fpow(100.0f, v / 100.0f) + 0.5f); }
 static int body_gain_db(int v) { return (int)((v - 50) * 0.3f + (v >= 50 ? 0.5f : -0.5f)); }
 static int body_q_x10(int v) { return (int)(3.0f * fpow(16.667f, v / 100.0f) + 0.5f); }
+static int body_cutoff_hz(int v) { return (int)(200.0f * fpow(50.0f, v / 100.0f) + 0.5f); }
 
 static void apply_settings(void)
 {
@@ -248,7 +250,7 @@ static void apply_settings(void)
     erk_set_wood(q15_of(stage_wood_lvl));
     erk_set_body(q15_of(stage_body_lvl), body_att_ms((int)stage_body_att), body_dec_ms((int)stage_body_dec),
                  (int)stage_body_sus, body_rel_ms((int)stage_body_rel), body_freq_hz((int)stage_body_freq),
-                 body_gain_db((int)stage_body_gain), body_q_x10((int)stage_body_q));
+                 body_gain_db((int)stage_body_gain), body_q_x10((int)stage_body_q), body_cutoff_hz((int)stage_body_cut));
     erk_set_sample_level(q15_of(stage_smp_lvl));
     erk_set_compressor((int)stage_comp_thresh, (int)stage_comp_ratio, (int)stage_comp_att_ms, (int)stage_comp_rel_ms);
     erk_set_tone(set.tone, q15_of(set.brill), q15_of(set.una));
@@ -907,16 +909,19 @@ int app_sysex(const uint8_t *p, uint32_t n)
                 stage_body_dec = (uint8_t)clamp((int)(p[32] & 0x7Fu), 0, 100);
             if (n >= 35u)
                 stage_body_sus = (uint8_t)clamp((int)(p[33] & 0x7Fu), 0, 100);
+            if (n >= 36u)
+                stage_body_cut = (uint8_t)clamp((int)(p[34] & 0x7Fu), 0, 100);
             if (n >= 21u)
                 erk_set_body(q15_of((int)stage_body_lvl), body_att_ms((int)stage_body_att),
                              body_dec_ms((int)stage_body_dec), (int)stage_body_sus,
                              body_rel_ms((int)stage_body_rel), body_freq_hz((int)stage_body_freq),
-                             body_gain_db((int)stage_body_gain), body_q_x10((int)stage_body_q));
+                             body_gain_db((int)stage_body_gain), body_q_x10((int)stage_body_q),
+                             body_cutoff_hz((int)stage_body_cut));
             syx_ui_dirty = 1u;
             return 1;
         } else if (cmd == 0x6Au && n >= 6u) {
-            /* Live Sampler params GET -> reply 0x6B with the same payload as 0x69 (now 29 bytes) */
-            uint8_t ack[35] = {0xF0u, 0x7Du, 0x4Du, 0x53u, 0x6Bu,
+            /* Live Sampler params GET -> reply 0x6B with the same payload as 0x69 (now 30 bytes) */
+            uint8_t ack[36] = {0xF0u, 0x7Du, 0x4Du, 0x53u, 0x6Bu,
                                 set.tone, set.brill, set.layer, set.lay_tone, set.curve, stage_cf_on,
                                 (uint8_t)(stage_cf_start_ms & 0x7Fu), (uint8_t)((stage_cf_start_ms >> 7) & 0x7Fu),
                                 (uint8_t)(stage_cf_time_ms & 0x7Fu), (uint8_t)((stage_cf_time_ms >> 7) & 0x7Fu),
@@ -936,8 +941,9 @@ int app_sysex(const uint8_t *p, uint32_t n)
                                 stage_body_att,
                                 stage_body_dec,
                                 stage_body_sus,
+                                stage_body_cut,
                                 0xF7u};
-            plat_sysex_send(ack, 35u);
+            plat_sysex_send(ack, 36u);
             return 1;
         }
     }
@@ -1670,6 +1676,8 @@ static void knobs_of(int page, knob_t *k)
             k[2].label = "b.q";
             itoa_s(qx / 10, k[2].value); cat_s(k[2].value, "."); itoa_s(qx % 10, t); cat_s(k[2].value, t);
             k[2].amt = stage_body_q / 100.0f;
+            k[3].label = "b.cut"; hz_text(k[3].value, body_cutoff_hz((int)stage_body_cut));
+            k[3].amt = stage_body_cut / 100.0f;
         } else {
             /* 7/7 COMPRESSOR (the whole motor-1 bus): K1 = threshold, K2 = ratio, K3 = attack, K4 = release;
              * ratio 1:1 (lowest) is transparent, no cost -- the knob's own off position */
@@ -2030,7 +2038,8 @@ static void knob_turn(int page, int i, int d)
                 erk_set_body(q15_of((int)stage_body_lvl), body_att_ms((int)stage_body_att),
                              body_dec_ms((int)stage_body_dec), (int)stage_body_sus,
                              body_rel_ms((int)stage_body_rel), body_freq_hz((int)stage_body_freq),
-                             body_gain_db((int)stage_body_gain), body_q_x10((int)stage_body_q));
+                             body_gain_db((int)stage_body_gain), body_q_x10((int)stage_body_q),
+                             body_cutoff_hz((int)stage_body_cut));
             }
         } else if (stage_para_sub == 4u) {
             if (i == 0)
@@ -2044,7 +2053,8 @@ static void knob_turn(int page, int i, int d)
             erk_set_body(q15_of((int)stage_body_lvl), body_att_ms((int)stage_body_att),
                          body_dec_ms((int)stage_body_dec), (int)stage_body_sus,
                          body_rel_ms((int)stage_body_rel), body_freq_hz((int)stage_body_freq),
-                         body_gain_db((int)stage_body_gain), body_q_x10((int)stage_body_q));
+                         body_gain_db((int)stage_body_gain), body_q_x10((int)stage_body_q),
+                         body_cutoff_hz((int)stage_body_cut));
         } else if (stage_para_sub == 5u) {
             if (i == 0)
                 stage_body_freq = (uint8_t)clamp((int)stage_body_freq + d * 3, 0, 100);
@@ -2052,10 +2062,13 @@ static void knob_turn(int page, int i, int d)
                 stage_body_gain = (uint8_t)clamp((int)stage_body_gain + d * 3, 0, 100);
             else if (i == 2)
                 stage_body_q = (uint8_t)clamp((int)stage_body_q + d * 3, 0, 100);
+            else if (i == 3)
+                stage_body_cut = (uint8_t)clamp((int)stage_body_cut + d * 3, 0, 100);
             erk_set_body(q15_of((int)stage_body_lvl), body_att_ms((int)stage_body_att),
                          body_dec_ms((int)stage_body_dec), (int)stage_body_sus,
                          body_rel_ms((int)stage_body_rel), body_freq_hz((int)stage_body_freq),
-                         body_gain_db((int)stage_body_gain), body_q_x10((int)stage_body_q));
+                         body_gain_db((int)stage_body_gain), body_q_x10((int)stage_body_q),
+                         body_cutoff_hz((int)stage_body_cut));
         } else {
             if (i == 0)
                 stage_comp_thresh = (uint8_t)clamp((int)stage_comp_thresh + d * 3, 0, 100);

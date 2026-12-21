@@ -1,0 +1,48 @@
+# Does BODY's envelope actually decay while a key is held, or stay static?
+#   app/build/smk37/host/masterstage-smk37_host app/tests/body_decay.txt OUTDIR
+wait 200
+expect boot 1
+
+# PG_PARA: 1/7 MULTI-SMP -> ... -> 4/7 LEVELS (3 taps)
+tap EDIT
+wait 20
+tap EDIT
+wait 20
+tap EDIT
+wait 20
+tap EDIT
+wait 20
+
+# K1 = smp.lv (100 -> 0), K2 = wood (90 -> 0), K3 = body (70 -> 100): isolate BODY, as loud as it gets
+turn K1 -40
+wait 20
+turn K2 -40
+wait 20
+turn K3 10
+wait 20
+
+# 5/7 BODY ENV (1 more tap): leave attack/decay/sustain/release at their shipped defaults
+tap EDIT
+wait 20
+
+# onset: a short window right after the attack finishes -- near the envelope's peak
+peakreset
+wav body_onset.wav
+keybed 12 down 100
+wait 80
+wavstop
+expect peak_db_max -1
+expect peak_db_min -60
+
+# held: a short window way later, STILL holding the key -- peak over a long window would just read the
+# window's own loudest (earliest) instant, since the envelope only falls, so sample a short slice instead
+wait 1500
+peakreset
+wav body_held_80ms_later.wav
+wait 80
+wavstop
+expect peak_db_max -1
+expect peak_db_min -60
+
+keybed 12 up
+wait 600

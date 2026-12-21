@@ -927,6 +927,9 @@
         <div class="row"><label>BODY — Tone: Largura (Q; baixo = realce largo/suave, alto = estreito/cirúrgico)</label>
           <input type="range" id="smpBodyQ" min="0" max="100" step="1" value="43"><span class="val" id="smpBodyQV">43</span>
         </div>
+        <div class="row"><label>BODY — Cutoff (depois do EQ: abre/fecha o conjunto todo)</label>
+          <input type="range" id="smpBodyCut" min="0" max="100" step="1" value="100"><span class="val" id="smpBodyCutV">100</span>
+        </div>
         <div class="row" style="margin-top:10px;border-top:1px solid var(--border);padding-top:10px;">
           <label>Compressor — Threshold (% da escala de uma nota; mais baixo = mais ganho de compensação automático na cauda)</label>
           <input type="range" id="smpCompThr" min="0" max="100" step="1" value="35"><span class="val" id="smpCompThrV">35</span>
@@ -1199,6 +1202,11 @@ function onMidiMsg(ev) {
         const bSus = d[33];
         $('smpBodySus').value = bSus; $('smpBodySusV').textContent = bSus;
         l2Log += ` bodySus=${bSus}`;
+      }
+      if (d.length >= 36) {
+        const bCut = d[34];
+        $('smpBodyCut').value = bCut; $('smpBodyCutV').textContent = bCut;
+        l2Log += ` bodyCut=${bCut}`;
       }
       log(`RX Sampler Live: tone=${d[5]} brill=${d[6]} padLv=${d[7]} padBr=${d[8]} curve=${d[9]} cfOn=${d[10]} cfAt=${cfAt} cfTm=${cfTm}${l2Log}`);
     }
@@ -1923,12 +1931,13 @@ function sendSamplerLive() {
   const bRel = +$('smpBodyRel').value, bFreq = +$('smpBodyFreq').value;
   const bGain = +$('smpBodyGain').value, bQ = +$('smpBodyQ').value;
   const bAtt = +$('smpBodyAtt').value, bDec = +$('smpBodyDec').value, bSus = +$('smpBodySus').value;
+  const bCut = +$('smpBodyCut').value;
   midiOut.send([0xF0, 0x7D, 0x4D, 0x53, 0x69, tone, brill, padLv, padBr, curve, cfOn,
                 cfAt & 0x7F, (cfAt >> 7) & 0x7F, cfTm & 0x7F, (cfTm >> 7) & 0x7F,
                 l2Cut & 0x7F, l2Rel & 0x7F, (l2Rel >> 7) & 0x7F, wood & 0x7F, body & 0x7F, smpLvl & 0x7F,
                 cThr & 0x7F, cRat & 0x7F, cAtt & 0x7F, (cAtt >> 7) & 0x7F, cRel & 0x7F, (cRel >> 7) & 0x7F,
                 bRel & 0x7F, bFreq & 0x7F, bGain & 0x7F, bQ & 0x7F,
-                bAtt & 0x7F, bDec & 0x7F, bSus & 0x7F, 0xF7]);
+                bAtt & 0x7F, bDec & 0x7F, bSus & 0x7F, bCut & 0x7F, 0xF7]);
 }
 $('smpTone').onchange = sendSamplerLive;
 $('smpCurve').onchange = sendSamplerLive;
@@ -1938,7 +1947,7 @@ $('smpCfOn').onchange = sendSamplerLive;
  ['smpL2Cut', 'smpL2CutV'], ['smpL2Rel', 'smpL2RelV'], ['smpWood', 'smpWoodV'], ['smpBody', 'smpBodyV'],
  ['smpBodyAtt', 'smpBodyAttV'], ['smpBodyDec', 'smpBodyDecV'], ['smpBodySus', 'smpBodySusV'],
  ['smpBodyRel', 'smpBodyRelV'], ['smpBodyFreq', 'smpBodyFreqV'],
- ['smpBodyGain', 'smpBodyGainV'], ['smpBodyQ', 'smpBodyQV'],
+ ['smpBodyGain', 'smpBodyGainV'], ['smpBodyQ', 'smpBodyQV'], ['smpBodyCut', 'smpBodyCutV'],
  ['smpLvl', 'smpLvlV'], ['smpCompThr', 'smpCompThrV'], ['smpCompRat', 'smpCompRatV'],
  ['smpCompAtt', 'smpCompAttV'], ['smpCompRel', 'smpCompRelV']].forEach(([id, vid]) => {
   $(id).oninput = () => { $(vid).textContent = $(id).value; sendSamplerLive(); };

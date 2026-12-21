@@ -482,8 +482,8 @@ static void ms_page_cb(void)
                     cv_text(128, 72, &FONT_T, "WHILE KEY IS DOWN", MS_DIM);
                 } else if (sub == 5) {
                     cv_text(128, 40, &FONT_T, "A BELL/PEAK EQ:", MS_DIM);
-                    cv_text(128, 56, &FONT_T, "FREQ + GAIN", MS_DIM);
-                    cv_text(128, 72, &FONT_T, "+ WIDTH (Q)", MS_DIM);
+                    cv_text(128, 56, &FONT_T, "FREQ + GAIN + Q,", MS_DIM);
+                    cv_text(128, 72, &FONT_T, "THEN K4 CUTOFF", MS_DIM);
                 } else if (sub == 6) {
                     cv_text(128, 40, &FONT_T, "LOWER THR = MORE", MS_DIM);
                     cv_text(128, 56, &FONT_T, "AUTO MAKEUP ON", MS_DIM);
