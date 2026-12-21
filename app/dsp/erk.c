@@ -1518,7 +1518,11 @@ static int32_t body2_yl, body2_yr;
 
 void erk_set_body(int level_q15, int attack_ms, int release_ms, int tone_hz)
 {
-    float a = (float)clampi(attack_ms, 2, 2000), r = (float)clampi(release_ms, 20, 6000);
+    /* release goes up to 20s: long enough that, for anything but an unusually long-held note, BODY simply never
+     * gets to its release phase at all -- which is what "the knob at max keeps it sounding the whole time the
+     * note's held" actually means here, since a held note (state BV_ON/BV_SUST) never decays on its own; only a
+     * note-off starts the countdown this release time controls. */
+    float a = (float)clampi(attack_ms, 2, 2000), r = (float)clampi(release_ms, 20, 20000);
     float fc = (float)clampi(tone_hz, 200, 12000);
     body2.att = (uint32_t)(1073741824.0f * (float)ERK_BLOCK * 1000.0f / (a * (float)ERK_FS));
     body2.rel = (uint32_t)(1073741824.0f * exp2_f(-3.0f * 3.3219281f * (float)ERK_BLOCK * 1000.0f / (r * (float)ERK_FS)));
