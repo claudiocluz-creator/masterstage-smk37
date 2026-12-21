@@ -1813,7 +1813,7 @@ function buildMSB1Binary() {
       if (d < bestD) { bestD = d; bestZ = zi; }
     }
     const semi = (kind === 2) ? 0 : (midi - picked[bestZ].rootMidi);
-    let inc = Math.round((dstRate / 44100.0) * Math.pow(2, semi / 12.0) * 65536);
+    let inc = Math.round((smpEntries[bestZ].rate / 44100.0) * Math.pow(2, semi / 12.0) * 65536);
     if (inc > 65535) inc = 65535;
     if (inc < 1024) inc = 1024;
     dv.setUint32(o + 0, m1, true); dv.setUint32(o + 4, m2, true);
