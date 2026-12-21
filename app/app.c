@@ -11,6 +11,11 @@
 #include "dsp/stage_mix.h"
 #include "dsp/stage_fx.h"
 #include "dsp/eng_fmdrum.h"
+/* the user-uploaded bank's home: plat_data's own window (boards/smk37/fm1_flash_map.h's FL_BIG_LO/HI) --
+ * a literal, not an include, because the host build (base/tools/build.py build_host) never puts boards/ on
+ * its include path (it simulates plat_data generically, with no real flash map at all) */
+#define USER_BANK_LO 0x000C2000u
+#define USER_BANK_HI 0x000EA000u
 #if defined(__has_include) && __has_include("dsp/local_banks/nord_grand1_bank.h")
 #define MS_LOCAL_BANKS 1
 #include "dsp/local_banks/nord_grand1_bank.h"
@@ -991,6 +996,20 @@ static erk_bank bank, bank_m1;
 static ms_bank local_ms[MS_LOCAL_NPRESETS - 1]; /* local flash banks, one fewer than MS_LOCAL_NPRESETS (last preset = SD / USB RAM) */
 #endif
 static sd_loader_t sd_ld;
+static ms_bank user_mb;    /* a bank the user sent over SysEx (erk_set_user_bank), living in plat_data (FL_BIG) --
+                             * stock hardware, no MicroSD or soldering: plat_data_write() is already flash-guarded */
+
+/* The site-uploaded bank: valid MSB1 data sitting in plat_data (FL_BIG) from an earlier SysEx upload, read in
+ * place (no RAM copy -- plat_data() is already XIP). Returns it, or 0 if none was ever uploaded (or it failed
+ * validation: a torn upload, say). Using this space costs the stock M-VAVE firmware its own saved settings if
+ * the unit is ever restored to stock (storage.c's st_stock_intact comment) -- recoverable, not a brick. */
+static const ms_bank *user_bank_try(void)
+{
+    const uint8_t *p = plat_data(USER_BANK_LO);
+    if (!p || ms_bank_open(&user_mb, p, USER_BANK_HI - USER_BANK_LO) != 0 || !user_mb.is_msb1)
+        return 0;
+    return &user_mb;
+}
 
 static void stage_select_piano_bank(int bank_idx)
 {
@@ -1066,6 +1085,9 @@ void app_init(void)
     settings_load();
     slots_load();
 #if BOARD_SMK37
+#if SMK_NATIVE_STAGE
+    int user_or_sd_bank = 0;   /* an SD-card or site-uploaded bank is already live: boot must not force index 0 */
+#endif
     {
         const ms_bank *mb;
         stage_setlist_load();
@@ -1087,18 +1109,24 @@ void app_init(void)
         (void)sd_loader_init(&sd_ld, LOCAL_NORD_G1_DATA, (uint32_t)sizeof(LOCAL_NORD_G1_DATA));
         (void)sd_loader_load_bank(&sd_ld, 0u, "/BANKS/PIANO.MSB", 1, plat_yield);
         mb = sd_loader_bank(&sd_ld, 0u);
-        erk_init_ms((mb && mb->is_msb1) ? mb : &local_ms[0], &ENGINE);
+        if (!mb || !mb->is_msb1)
+            mb = user_bank_try();
+        user_or_sd_bank = mb && mb->is_msb1;
+        erk_init_ms(user_or_sd_bank ? mb : &local_ms[0], &ENGINE);
 #else
         /* SMK-37 Pro: M1_BANK is the built-in Flash fallback (ERK_BANK Salamander removed to free 39.7 KB Flash) */
         (void)sd_loader_init(&sd_ld, M1_BANK, (uint32_t)sizeof(M1_BANK));
         (void)sd_loader_load_bank(&sd_ld, 0u, "/BANKS/PIANO.MSB", 1, plat_yield);
         mb = sd_loader_bank(&sd_ld, 0u);
+        if (!mb || !mb->is_msb1)
+            mb = user_bank_try();
+        user_or_sd_bank = mb && mb->is_msb1;
         erk_bank_open(&bank_m1, M1_BANK);
         if (mb && !mb->is_msb1)
             bank = mb->legacy;
         else
             bank = bank_m1;
-        if (mb && mb->is_msb1)
+        if (user_or_sd_bank)
             erk_init_ms(mb, &ENGINE);
         else
             erk_init(&bank, &ENGINE);
@@ -1107,6 +1135,8 @@ void app_init(void)
         (void)sd_loader_init(&sd_ld, ERK_BANK, (uint32_t)sizeof(ERK_BANK));
         (void)sd_loader_load_bank(&sd_ld, 0u, "/BANKS/PIANO.MSB", 1, plat_yield);
         mb = sd_loader_bank(&sd_ld, 0u);
+        if (!mb || !mb->is_msb1)
+            mb = user_bank_try();
         if (mb && !mb->is_msb1)
             bank = mb->legacy;
         else
@@ -1124,7 +1154,8 @@ void app_init(void)
 #endif
     apply_settings();
 #if SMK_NATIVE_STAGE
-    stage_apply_piano_voicing(0);
+    if (!user_or_sd_bank)          /* don't force preset 0 over an SD-card or site-uploaded bank already live */
+        stage_apply_piano_voicing(0);
 #endif
 }
 
