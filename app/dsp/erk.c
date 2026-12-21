@@ -26,7 +26,6 @@
 #define XF_LEN_PIANO 620        /* piano's additive crystal layer fades out over ~450 ms instead (finishes
                                  * ~0.67 s in) -- the brief, sharp attack-only burst was dropping to the
                                  * bare body layer abruptly; a slower fade reads as a natural decay instead */
-#define CF_FLOOR_A 2200         /* closing cutoff: how dark a fully-closed note gets (16384 = wide open) */
 #define HY_A 250                /* hybrid: the sampled attack hands over to the partials from ~0.18 s ... */
 #define HY_MID 345              /* ... (the partials were measured at 0.25 s: their decay runs from here) ... */
 #define HY_B 415                /* ... to ~0.30 s (equal power) */
@@ -56,7 +55,7 @@ typedef struct {
     int nst;
     uint32_t inc;
     int32_t y, a, a_floor;      /* filter state; coefficient Q22 (Q14 << 8) */
-    int32_t y2, a2;             /* 2nd stage, in series: the user-controllable closing cutoff (erk_set_cutoff_env) */
+    int32_t y2, a2;             /* 2nd stage, in series: the user-controllable velocity cutoff (erk_set_cutoff_vel) */
     uint32_t dark;
     uint32_t env, m, m2, mr1, mr2;
     uint32_t blocks, rblocks, knee;
@@ -77,7 +76,7 @@ static const erk_bank *bk;
 static const ms_bank *mbk;
 static int32_t smp_att_ms, smp_rel_ms;
 static uint8_t cf_on;
-static int32_t cf_start_blk, cf_time_blk;   /* erk_set_cutoff_env: ms converted to blocks once, not per-sample */
+static int32_t cf_floor_a, cf_top_a;   /* erk_set_cutoff_vel: floor_pct/top_pct converted to the a2 scale once */
 static erk_cfg cfg;
 static voice vc[ERK_NV];
 static int sus, soft, sost;
@@ -576,7 +575,9 @@ void erk_note_on(int key, int vel)
     a = a > k->a_floor ? a : k->a_floor;
     v->a = a << 8;
     v->a_floor = (k->a_floor < a ? k->a_floor : a) << 8;
-    v->a2 = 16384 << 8;
+    v->a2 = (mbk && mbk->kind == MS_KIND_PIANO && cf_on)
+        ? (cf_floor_a + (((cf_top_a - cf_floor_a) * vel) / 127)) << 8
+        : 16384 << 8;
     v->dark = k->dark;
     if (mbk) {
         int pk = clampi(raw_midi - ERK_KEY0, 0, ERK_KEYS - 1);
@@ -966,11 +967,11 @@ void erk_set_sampler_env(int att_ms, int rel_ms)
     smp_rel_ms = clampi(rel_ms, 0, 4000);
 }
 
-void erk_set_cutoff_env(int on, int start_ms, int time_ms)
+void erk_set_cutoff_vel(int on, int floor_pct, int top_pct)
 {
     cf_on = (uint8_t)(on ? 1 : 0);
-    cf_start_blk = (int32_t)((float)clampi(start_ms, 0, 6000) * ((float)ERK_FS / (float)ERK_BLOCK) * 0.001f);
-    cf_time_blk = (int32_t)((float)clampi(time_ms, 0, 8000) * ((float)ERK_FS / (float)ERK_BLOCK) * 0.001f);
+    cf_floor_a = (clampi(floor_pct, 0, 100) * 16384) / 100;
+    cf_top_a   = (clampi(top_pct, 0, 100) * 16384) / 100;
 }
 
 void erk_set_layer2(int cutoff_0_100, int release_ms)
@@ -1068,17 +1069,10 @@ static void voice_block(voice *v, int32_t *L, int32_t *R)
         v->m = v->mr2;
     if (v->blocks > DARK_FROM)
         v->a = v->a_floor + muls(v->a - v->a_floor, (int32_t)v->dark, 16);
-    if (cf_on && v->state != V_NOISE) {               /* user-controlled closing cutoff, linear over cf_time_blk */
-        int32_t kk = (int32_t)v->blocks - cf_start_blk;
-        int32_t a2tgt;
-        if (kk <= 0)
-            a2tgt = 16384;
-        else if (cf_time_blk <= 0 || kk >= cf_time_blk)
-            a2tgt = CF_FLOOR_A;
-        else
-            a2tgt = 16384 - (((16384 - CF_FLOOR_A) * kk) / cf_time_blk);
-        v->a2 = a2tgt << 8;
-    }
+    /* piano: v->a2 was fixed once by the strike's velocity at note-on (erk_set_cutoff_vel) and never moves
+     * again -- a struck string doesn't open or close on its own while it rings. Reserved here for a future
+     * non-piano Multi-Sampler kind (brass, say), where a filter that closes over time instead of by velocity
+     * reads as natural (a sustained tone can be eased open or shut while it's still sounding). */
     v->env = env;
     if (cfg.mode == ERK_SAMPLED && v->nst == 2 && v->blocks >= XF_AT) {   /* layer handover */
         int32_t xf_len = layer2_rel_blocks > 0 ? layer2_rel_blocks

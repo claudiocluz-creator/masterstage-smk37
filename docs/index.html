@@ -877,13 +877,13 @@
           </select>
         </div>
         <div class="row" style="margin-top:10px;border-top:1px solid var(--border);padding-top:10px;">
-          <label><input type="checkbox" id="smpCfOn"> Cutoff Dinâmico (fecha com o tempo)</label>
+          <label><input type="checkbox" id="smpCfOn"> Cutoff por Velocidade (fraco fecha, forte abre)</label>
         </div>
-        <div class="row"><label>Começa em (ms)</label>
-          <input type="range" id="smpCfAt" min="0" max="6000" step="50" value="400"><span class="val" id="smpCfAtV">400</span>
+        <div class="row"><label>Fechamento no toque fraco (%)</label>
+          <input type="range" id="smpCfFloor" min="0" max="100" step="1" value="13"><span class="val" id="smpCfFloorV">13</span>
         </div>
-        <div class="row"><label>Tempo de Fechar (ms)</label>
-          <input type="range" id="smpCfTm" min="50" max="8000" step="50" value="1500"><span class="val" id="smpCfTmV">1500</span>
+        <div class="row"><label>Abertura no toque forte (%)</label>
+          <input type="range" id="smpCfTop" min="0" max="100" step="1" value="100"><span class="val" id="smpCfTopV">100</span>
         </div>
         <div class="row" style="margin-top:10px;border-top:1px solid var(--border);padding-top:10px;">
           <label>Camada 2 (ataque) — Cutoff</label>
@@ -1122,10 +1122,10 @@ function onMidiMsg(ev) {
       $('smpPadBr').value = d[8]; $('smpPadBrV').textContent = d[8];
       $('smpCurve').value = d[9];
       $('smpCfOn').checked = !!d[10];
-      const cfAt = (d[11] & 0x7F) | ((d[12] & 0x7F) << 7);
-      const cfTm = (d[13] & 0x7F) | ((d[14] & 0x7F) << 7);
-      $('smpCfAt').value = cfAt; $('smpCfAtV').textContent = cfAt;
-      $('smpCfTm').value = cfTm; $('smpCfTmV').textContent = cfTm;
+      const cfFloor = (d[11] & 0x7F) | ((d[12] & 0x7F) << 7);
+      const cfTop = (d[13] & 0x7F) | ((d[14] & 0x7F) << 7);
+      $('smpCfFloor').value = cfFloor; $('smpCfFloorV').textContent = cfFloor;
+      $('smpCfTop').value = cfTop; $('smpCfTopV').textContent = cfTop;
       let l2Log = '';
       if (d.length >= 19) {
         const l2Cut = d[15], l2Rel = (d[16] & 0x7F) | ((d[17] & 0x7F) << 7);
@@ -1208,7 +1208,7 @@ function onMidiMsg(ev) {
         $('smpBodyCut').value = bCut; $('smpBodyCutV').textContent = bCut;
         l2Log += ` bodyCut=${bCut}`;
       }
-      log(`RX Sampler Live: tone=${d[5]} brill=${d[6]} padLv=${d[7]} padBr=${d[8]} curve=${d[9]} cfOn=${d[10]} cfAt=${cfAt} cfTm=${cfTm}${l2Log}`);
+      log(`RX Sampler Live: tone=${d[5]} brill=${d[6]} padLv=${d[7]} padBr=${d[8]} curve=${d[9]} cfOn=${d[10]} cfFloor=${cfFloor} cfTop=${cfTop}${l2Log}`);
     }
     return;
   }
@@ -1923,7 +1923,7 @@ function sendSamplerLive() {
   const tone = +$('smpTone').value, brill = +$('smpBrill').value;
   const padLv = +$('smpPadLv').value, padBr = +$('smpPadBr').value, curve = +$('smpCurve').value;
   const cfOn = $('smpCfOn').checked ? 1 : 0;
-  const cfAt = +$('smpCfAt').value, cfTm = +$('smpCfTm').value;
+  const cfFloor = +$('smpCfFloor').value, cfTop = +$('smpCfTop').value;
   const l2Cut = +$('smpL2Cut').value, l2Rel = +$('smpL2Rel').value;
   const wood = +$('smpWood').value, body = +$('smpBody').value, smpLvl = +$('smpLvl').value;
   const cThr = +$('smpCompThr').value, cRat = +$('smpCompRat').value;
@@ -1933,7 +1933,7 @@ function sendSamplerLive() {
   const bAtt = +$('smpBodyAtt').value, bDec = +$('smpBodyDec').value, bShape = +$('smpBodyShape').value;
   const bCut = +$('smpBodyCut').value;
   midiOut.send([0xF0, 0x7D, 0x4D, 0x53, 0x69, tone, brill, padLv, padBr, curve, cfOn,
-                cfAt & 0x7F, (cfAt >> 7) & 0x7F, cfTm & 0x7F, (cfTm >> 7) & 0x7F,
+                cfFloor & 0x7F, (cfFloor >> 7) & 0x7F, cfTop & 0x7F, (cfTop >> 7) & 0x7F,
                 l2Cut & 0x7F, l2Rel & 0x7F, (l2Rel >> 7) & 0x7F, wood & 0x7F, body & 0x7F, smpLvl & 0x7F,
                 cThr & 0x7F, cRat & 0x7F, cAtt & 0x7F, (cAtt >> 7) & 0x7F, cRel & 0x7F, (cRel >> 7) & 0x7F,
                 bRel & 0x7F, bFreq & 0x7F, bGain & 0x7F, bQ & 0x7F,
@@ -1943,7 +1943,7 @@ $('smpTone').onchange = sendSamplerLive;
 $('smpCurve').onchange = sendSamplerLive;
 $('smpCfOn').onchange = sendSamplerLive;
 [['smpBrill', 'smpBrillV'], ['smpPadLv', 'smpPadLvV'], ['smpPadBr', 'smpPadBrV'],
- ['smpCfAt', 'smpCfAtV'], ['smpCfTm', 'smpCfTmV'],
+ ['smpCfFloor', 'smpCfFloorV'], ['smpCfTop', 'smpCfTopV'],
  ['smpL2Cut', 'smpL2CutV'], ['smpL2Rel', 'smpL2RelV'], ['smpWood', 'smpWoodV'], ['smpBody', 'smpBodyV'],
  ['smpBodyAtt', 'smpBodyAttV'], ['smpBodyDec', 'smpBodyDecV'], ['smpBodyShape', 'smpBodyShapeV'],
  ['smpBodyRel', 'smpBodyRelV'], ['smpBodyFreq', 'smpBodyFreqV'],

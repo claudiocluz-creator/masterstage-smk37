@@ -339,9 +339,9 @@ static uint8_t stage_fx_sub;             /* 0..6: Mix, Rotary, Chorus, Delay, Re
 static uint8_t stage_para_sub;           /* 0..6: engine parameter subpages */
 static uint16_t stage_smp_att_ms;        /* Multi-Sampler live Attack (0..1200 ms) */
 static uint16_t stage_smp_rel_ms = 250u; /* Multi-Sampler live Release (0..2500 ms) */
-static uint8_t stage_cf_on;              /* Multi-Sampler dynamic cutoff envelope: off by default */
-static uint16_t stage_cf_start_ms = 400u;  /* ms held before the cutoff starts closing (0..6000) */
-static uint16_t stage_cf_time_ms = 1500u;  /* ms the close itself takes, start to fully shut (50..8000) */
+static uint8_t stage_cf_on;              /* Multi-Sampler velocity cutoff (piano): off by default */
+static uint8_t stage_cf_floor_pct = 13u;   /* how closed a pianissimo hit settles at, 0..100% */
+static uint8_t stage_cf_top_pct = 100u;    /* how open a fortissimo hit settles at, 0..100% */
 static uint8_t stage_l2_cut = 100u;      /* Multi-Sampler Layer 2 (the additive attack layer) cutoff: 100 = open */
 static uint16_t stage_l2_rel_ms;         /* Multi-Sampler Layer 2 fade time override: 0 = bank native (0..4000) */
 static uint8_t stage_split_learn;        /* 1 while SCALE held: next key sets split_note */
@@ -866,9 +866,9 @@ int app_sysex(const uint8_t *p, uint32_t n)
             set.curve    = (uint8_t)clamp((int)(p[9] & 0x7Fu), 0, 3);
             changed();
             stage_cf_on = (uint8_t)(p[10] ? 1u : 0u);
-            stage_cf_start_ms = (uint16_t)clamp((int)(p[11] & 0x7Fu) | ((int)(p[12] & 0x7Fu) << 7), 0, 6000);
-            stage_cf_time_ms  = (uint16_t)clamp((int)(p[13] & 0x7Fu) | ((int)(p[14] & 0x7Fu) << 7), 50, 8000);
-            erk_set_cutoff_env(stage_cf_on, (int)stage_cf_start_ms, (int)stage_cf_time_ms);
+            stage_cf_floor_pct = (uint8_t)clamp((int)(p[11] & 0x7Fu) | ((int)(p[12] & 0x7Fu) << 7), 0, 100);
+            stage_cf_top_pct   = (uint8_t)clamp((int)(p[13] & 0x7Fu) | ((int)(p[14] & 0x7Fu) << 7), 0, 100);
+            erk_set_cutoff_vel(stage_cf_on, (int)stage_cf_floor_pct, (int)stage_cf_top_pct);
             if (n >= 19u) {
                 stage_l2_cut    = (uint8_t)clamp((int)(p[15] & 0x7Fu), 0, 100);
                 stage_l2_rel_ms = (uint16_t)clamp((int)(p[16] & 0x7Fu) | ((int)(p[17] & 0x7Fu) << 7), 0, 4000);
@@ -923,8 +923,8 @@ int app_sysex(const uint8_t *p, uint32_t n)
             /* Live Sampler params GET -> reply 0x6B with the same payload as 0x69 (now 30 bytes) */
             uint8_t ack[36] = {0xF0u, 0x7Du, 0x4Du, 0x53u, 0x6Bu,
                                 set.tone, set.brill, set.layer, set.lay_tone, set.curve, stage_cf_on,
-                                (uint8_t)(stage_cf_start_ms & 0x7Fu), (uint8_t)((stage_cf_start_ms >> 7) & 0x7Fu),
-                                (uint8_t)(stage_cf_time_ms & 0x7Fu), (uint8_t)((stage_cf_time_ms >> 7) & 0x7Fu),
+                                (uint8_t)(stage_cf_floor_pct & 0x7Fu), (uint8_t)((stage_cf_floor_pct >> 7) & 0x7Fu),
+                                (uint8_t)(stage_cf_top_pct & 0x7Fu), (uint8_t)((stage_cf_top_pct >> 7) & 0x7Fu),
                                 stage_l2_cut,
                                 (uint8_t)(stage_l2_rel_ms & 0x7Fu), (uint8_t)((stage_l2_rel_ms >> 7) & 0x7Fu),
                                 stage_wood_lvl,
@@ -1633,12 +1633,10 @@ static void knobs_of(int page, knob_t *k)
             k[3].label = "releas"; itoa_s((int)stage_smp_rel_ms, k[3].value); cat_s(k[3].value, "m");
             k[3].amt = stage_smp_rel_ms / 2500.0f;
         } else if (stage_para_sub == 1u) {
-            /* 2/3 CUTOFF ENV: K1 = ON/OFF, K2 = start time, K3 = close time */
+            /* 2/7 CUTOFF VEL (piano): K1 = ON/OFF, K2 = floor (soft hit), K3 = top (hard hit) */
             k[0].label = "cf.on"; cat_s(k[0].value, stage_cf_on ? "ON" : "OFF"); k[0].n = 2; k[0].cur = stage_cf_on;
-            k[1].label = "cf.at"; itoa_s((int)stage_cf_start_ms, k[1].value); cat_s(k[1].value, "m");
-            k[1].amt = stage_cf_start_ms / 6000.0f;
-            k[2].label = "cf.tm"; itoa_s((int)stage_cf_time_ms, k[2].value); cat_s(k[2].value, "m");
-            k[2].amt = stage_cf_time_ms / 8000.0f;
+            k[1].label = "cf.flr"; pct_text(k[1].value, stage_cf_floor_pct); k[1].amt = stage_cf_floor_pct / 100.0f;
+            k[2].label = "cf.top"; pct_text(k[2].value, stage_cf_top_pct); k[2].amt = stage_cf_top_pct / 100.0f;
         } else if (stage_para_sub == 2u) {
             /* 3/6 LAYER 2 (the additive attack layer): K1 = cutoff, K2 = release/fade time */
             k[0].label = "l2.cut"; pct_text(k[0].value, stage_l2_cut); k[0].amt = stage_l2_cut / 100.0f;
@@ -2010,13 +2008,13 @@ static void knob_turn(int page, int i, int d)
         } else if (stage_para_sub == 1u) {
             if (i == 0) {
                 stage_cf_on = (uint8_t)clamp((int)stage_cf_on + d, 0, 1);
-                erk_set_cutoff_env(stage_cf_on, (int)stage_cf_start_ms, (int)stage_cf_time_ms);
+                erk_set_cutoff_vel(stage_cf_on, (int)stage_cf_floor_pct, (int)stage_cf_top_pct);
             } else if (i == 1) {
-                stage_cf_start_ms = (uint16_t)clamp((int)stage_cf_start_ms + d * 50, 0, 6000);
-                erk_set_cutoff_env(stage_cf_on, (int)stage_cf_start_ms, (int)stage_cf_time_ms);
+                stage_cf_floor_pct = (uint8_t)clamp((int)stage_cf_floor_pct + d, 0, 100);
+                erk_set_cutoff_vel(stage_cf_on, (int)stage_cf_floor_pct, (int)stage_cf_top_pct);
             } else if (i == 2) {
-                stage_cf_time_ms = (uint16_t)clamp((int)stage_cf_time_ms + d * 50, 50, 8000);
-                erk_set_cutoff_env(stage_cf_on, (int)stage_cf_start_ms, (int)stage_cf_time_ms);
+                stage_cf_top_pct = (uint8_t)clamp((int)stage_cf_top_pct + d, 0, 100);
+                erk_set_cutoff_vel(stage_cf_on, (int)stage_cf_floor_pct, (int)stage_cf_top_pct);
             }
         } else if (stage_para_sub == 2u) {
             if (i == 0) {

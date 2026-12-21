@@ -51,9 +51,11 @@ typedef struct {
 void erk_init(const erk_bank *b, const erk_cfg *cfg);
 void erk_init_ms(const ms_bank *mb, const erk_cfg *cfg); /* Generalized Multi-Zone Sampler (MSB1 + ERK1) */
 void erk_set_sampler_env(int att_ms, int rel_ms);        /* 0 = bank native; >0 = custom Attack/Release ms */
-void erk_set_cutoff_env(int on, int start_ms, int time_ms); /* per-note filter that closes over time: off by
-                                                              * default; start_ms = delay before it begins,
-                                                              * time_ms = how long the close itself takes */
+void erk_set_cutoff_vel(int on, int floor_pct, int top_pct); /* piano only: per-note filter fixed by the
+                                                               * strike's velocity, not by time -- a soft hit
+                                                               * settles at floor_pct open, a hard one at
+                                                               * top_pct, and it never moves after that; off
+                                                               * by default */
 void erk_set_layer2(int cutoff_0_100, int release_ms); /* the additive attack layer (Layer 1) only: cutoff
                                                           * 100 = open (bank default, exact bypass), 0 = dark;
                                                           * release_ms 0 = bank native fade time, >0 = custom */
