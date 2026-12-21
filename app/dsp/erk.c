@@ -1597,10 +1597,16 @@ static void body2_on(int key, int vel)
             p = &bv[i];
             memset(p, 0, sizeof *p);
         }
-    if (!p) {                                             /* all busy: the faintest, let-go ones first */
+    if (!p) {                                             /* all busy: a released voice first, however loud it
+                                                             * still is, before ever touching one whose key's
+                                                             * still down -- BODY's decay has no sustain plateau
+                                                             * any more, so a long-held note can read quieter
+                                                             * than a freshly struck one and still have a finger
+                                                             * on it; only the faintest within the same group
+                                                             * breaks a tie */
         for (i = 0; i < ERK_BODYV; i++) {
-            uint32_t e = bv[i].env >> (bv[i].state == BV_REL ? 2 : 0);
-            if (!p || e < (p->env >> (p->state == BV_REL ? 2 : 0)))
+            int rel = bv[i].state == BV_REL, prel = p && p->state == BV_REL;
+            if (!p || (rel && !prel) || (rel == prel && bv[i].env < p->env))
                 p = &bv[i];
         }
         p->peaked = 0;                                    /* stolen from another note: attack from the start */

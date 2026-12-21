@@ -25,7 +25,9 @@
 #endif
 #define ERK_RELV 4             /* release-noise voices */
 #define ERK_PADV 8             /* the pad layer's notes (erik37#6: voices of their own, two oscillators each) */
-#define ERK_BODYV 8            /* the (tuned) body layer's notes: one oscillator each, pitched to the key */
+#define ERK_BODYV 16           /* the (tuned) body layer's notes: one oscillator each, pitched to the key --
+                                 * more than ERK_PADV since a held chord plus sustain pedal plus a new note
+                                 * can easily pass 8 at once, each one far cheaper than a sampled voice */
 #define ERK_NV (ERK_VOICES + ERK_DYING + ERK_RELV)
 
 enum { ERK_REV_OFF, ERK_REV_CHAMBER, ERK_REV_HALL, ERK_REV_CHURCH };
