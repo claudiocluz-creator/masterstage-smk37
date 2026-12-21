@@ -977,6 +977,7 @@ const FACTORY_DRUMS = [
 ];
 
 let midiAccess = null, midiOut = null, midiIn = null;
+let pendingMsbAck = null;
 let selectedUser = 0, selectedSetlist = 0, selectedDrum = 0;
 let drumKit = FACTORY_DRUMS.map(d => ({ ...d }));
 let userCache = Array.from({length: 16}, (_, i) => ({ name: `USER ${i+1}`, bytes: null }));
@@ -1115,6 +1116,10 @@ function onMidiMsg(ev) {
   const d = ev.data;
   if (d[0] !== 0xF0 || d[1] !== 0x7D) return;
   if (d[2] === 0x4D && d[3] === 0x53) {
+    if (d[4] === 0x63 && pendingMsbAck) {
+      const resolve = pendingMsbAck; pendingMsbAck = null; resolve(d[5]);
+      return;
+    }
     if (d[4] === 0x6B && d.length >= 16) {
       $('smpTone').value = d[5];
       $('smpBrill').value = d[6]; $('smpBrillV').textContent = d[6];
@@ -1985,10 +1990,22 @@ $('btnSmpSendUSB').onclick = async () => {
       if ((off / CHUNK) % 8 === 0) await new Promise(r => setTimeout(r, 8));
     }
     const a = +$('smpAtt').value, r = +$('smpRel').value;
-    midiOut.send([0xF0, 0x7D, 0x4D, 0x53, 0x62, a & 0x7F, (a >> 7) & 0x7F, r & 0x7F, (r >> 7) & 0x7F, 0xF7]);
+    const ack = await new Promise((resolve) => {
+      pendingMsbAck = resolve;
+      setTimeout(() => { if (pendingMsbAck) { pendingMsbAck = null; resolve(-1); } }, 2000);
+      midiOut.send([0xF0, 0x7D, 0x4D, 0x53, 0x62, a & 0x7F, (a >> 7) & 0x7F, r & 0x7F, (r >> 7) & 0x7F, 0xF7]);
+    });
     $('smpProgBar').style.width = '100%';
-    $('smpStatus').textContent = `Enviado com sucesso (${(sz/1024).toFixed(1)} KB)! Toque no SMK-37 agora!`;
-    log(`MSB1 enviado para RAM do SMK-37 (${sz} bytes) e ativado ao vivo!`);
+    if (ack === 1) {
+      $('smpStatus').textContent = `Enviado com sucesso (${(sz/1024).toFixed(1)} KB)! Toque no SMK-37 agora!`;
+      log(`MSB1 enviado para RAM do SMK-37 (${sz} bytes) e ativado ao vivo!`);
+    } else if (ack === -1) {
+      $('smpStatus').textContent = 'Erro: sem resposta do SMK-37 (confira o cabo USB-MIDI e tente de novo).';
+      log('Sem ack do SMK-37 para o commit do MSB1 -- o banco pode não ter sido ativado.');
+    } else {
+      $('smpStatus').textContent = 'Erro: o SMK-37 recebeu os dados mas recusou o banco (dados corrompidos ou tamanho inválido).';
+      log('SMK-37 rejeitou o commit do MSB1 (ack=0).');
+    }
   } catch (e) { $('smpStatus').textContent = 'Erro: ' + e.message; }
 };
 
