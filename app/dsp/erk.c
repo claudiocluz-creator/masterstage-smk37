@@ -1712,8 +1712,10 @@ static void body2_block(int32_t *L, int32_t *R)
     }
 }
 
-/* ---------------------------------------------------------------- COMPRESSOR: the whole motor-1 bus (sample +
- * resonance + WOOD + BODY + reverb), one shared feed-forward gain reduction a block (32 samples, ~0.7 ms at
+/* ---------------------------------------------------------------- COMPRESSOR: the sampled sound's own bus
+ * (sample + resonance + pad + click + reverb) -- not WOOD or BODY, which join after this and are never pulled
+ * down or lifted by it (a calculated body is meant to settle on its own, not get leveled back up like a short
+ * recording's tail) -- one shared feed-forward gain reduction a block (32 samples, ~0.7 ms at
  * 44.1 kHz -- plenty fine for a compressor's attack/release). thresh is 0-100% of a single full-velocity voice's
  * own reference scale (the "mix scale 2^18" other buses here share); ratio 1 (transparent, no cost at all,
  * the default) .. 20 (:1); attack/release ms become one-pole coefficients at control rate (erk_set_compressor),
@@ -1863,8 +1865,6 @@ void erk_render_gain(int32_t *lr, int frames, int32_t master_q12)
         }
 #endif
         pad_block(L, R);                              /* (nothing while no pad note sounds) */
-        wood_block(L, R);                             /* (nothing while off: erk_set_wood) */
-        body2_block(L, R);                            /* (nothing while off: erk_set_body) */
         if (clk_n > 0)
             click_block(L, R);
 #if !ERK_NO_INTERNAL_FX
@@ -1878,7 +1878,12 @@ void erk_render_gain(int32_t *lr, int frames, int32_t master_q12)
             }
         }
 #endif
-        comp_block(L, R);                             /* (nothing while ratio 1:1: erk_set_compressor) */
+        comp_block(L, R);                             /* (nothing while ratio 1:1: erk_set_compressor) -- the
+                                                        * sampled sound's own bus only: WOOD/BODY join after this,
+                                                        * so the leveling amp's makeup gain can't pull their own
+                                                        * envelopes/decays back up and mask them */
+        wood_block(L, R);                             /* (nothing while off: erk_set_wood) */
+        body2_block(L, R);                            /* (nothing while off: erk_set_body) */
         mq = (st.master * clampi(master_q12, 0, 4096)) >> 15;   /* Q12 */
         for (i = 0; i < ERK_BLOCK; i++) {             /* 2^18 x Q12 -> 24 bit */
             lr[2 * (f + i)] = out24(L[i], mq);
