@@ -1523,12 +1523,14 @@ static bodyv bv[ERK_BODYV];
 static struct {
     volatile int32_t level;     /* Q15: 0 off */
     volatile uint32_t att, rel; /* Q30: the attack's step a block, the release's factor a block */
-    volatile uint32_t dec;      /* Q30: decay's one-pole approach-to-sustain factor a block */
-    volatile int32_t sus;       /* Q30: the sustain target level, 0 (dies away even held) .. 1<<30 (never decays) */
+    volatile uint32_t dec;      /* Q30: the exponential decay's one-pole approach-to-zero factor a block */
+    volatile int32_t dec_lin;   /* Q30: the linear decay's constant step a block (same overall duration as dec) */
+    volatile int32_t shape;     /* Q15: 0 pure exponential (trails off, slows near the end) .. 32767 pure linear
+                                  * (constant rate, a harder stop); blends dec and dec_lin */
     volatile int32_t b0, b1, b2; /* the bus's peaking EQ, feedforward, Q15 */
     volatile int32_t a1, a2;     /* ... and its feedback, Q28 (erk_set_body) */
     volatile int32_t lp_a;       /* the cutoff after that: a plain one-pole lowpass's pole, Q15 */
-} body2 = {0, 1u << 28, 1040000000u, 1u << 28, 1 << 28, 32768, 0, 0, 0, 0, 0};
+} body2 = {0, 1u << 28, 1040000000u, 1u << 28, 0, 0, 32768, 0, 0, 0, 0, 0};
 static int32_t body2_fx1, body2_fx2, body2_fy1, body2_fy2;   /* the EQ's own state (mono: L and R stay identical) */
 static int32_t body2_lpz;                                    /* the cutoff's own one-pole state */
 
@@ -1537,19 +1539,16 @@ static int32_t body2_lpz;                                    /* the cutoff's own
  * frequencia e as proximas dela" rather than a plain open/closed lowpass. sin/cos of w0 come from the same
  * quarter-wave sinq() trick WOOD's modes use (w0 here is always well under pi/2, same as WOOD's tiny thetas).
  *
- * a full ADSR, not just attack/release: a struck body doesn't ring at one level for as long as the key stays
- * down, it thumps and settles -- decay_ms is how long that settling takes, sustain_pct is the level it settles
- * to (0 = dies away to nothing even while the note's still held, 100 = never decays, the old always-on-forever
- * behaviour). Decay is a one-pole approach toward the sustain target (same shape as release's own one-pole,
- * just toward sustain instead of toward 0), so it both decays AND holds there with the same bit of math: once
- * env reaches the target the difference is 0 and nothing more happens, for as long as the key's still down. */
-void erk_set_body(int level_q15, int attack_ms, int decay_ms, int sustain_pct, int release_ms,
+ * a full ADSR, not just attack/release -- except there's no sustain *plateau*: a struck body never really holds
+ * at one level no matter how long the key stays down, it thumps and keeps settling, same as a real piano string
+ * does. decay_ms sets how long that settling takes; shape_pct sets its curve, 0 pure exponential (natural,
+ * trails off slower near the end, same shape release/attack already use) to 100 pure linear (constant rate the
+ * whole way, a harder stop near the end) -- blended, not switched, so the knob moves smoothly between them. */
+void erk_set_body(int level_q15, int attack_ms, int decay_ms, int shape_pct, int release_ms,
                   int freq_hz, int gain_db, int q_x10, int cutoff_hz)
 {
-    /* release goes up to 20s: long enough that, for anything but an unusually long-held note, BODY simply never
-     * gets to its release phase at all -- which is what "the knob at max keeps it sounding the whole time the
-     * note's held" actually means here, since a note-off (not the state it was in before) is what starts the
-     * countdown this release time controls. */
+    /* release goes up to 20s: long enough that an unusually long release setting can still be heard out fully
+     * even on a note held a good while before it's released; see body2_block's own BV_REL decay. */
     float a = (float)clampi(attack_ms, 2, 2000), d = (float)clampi(decay_ms, 10, 8000);
     float r = (float)clampi(release_ms, 20, 20000);
     float fc = (float)clampi(freq_hz, 60, 6000);
@@ -1565,7 +1564,8 @@ void erk_set_body(int level_q15, int attack_ms, int decay_ms, int sustain_pct, i
     float a0 = 1.0f + alpha / A, a1 = -2.0f * cw, a2 = 1.0f - alpha / A;
     body2.att = (uint32_t)(1073741824.0f * (float)ERK_BLOCK * 1000.0f / (a * (float)ERK_FS));
     body2.dec = (uint32_t)(1073741824.0f * (1.0f - exp2_f(-1.4426950f * (float)ERK_BLOCK * 1000.0f / (d * (float)ERK_FS))));
-    body2.sus = (int32_t)((float)clampi(sustain_pct, 0, 100) * 0.01f * 1073741824.0f);
+    body2.dec_lin = (int32_t)(1073741824.0f * (float)ERK_BLOCK * 1000.0f / (5.0f * d * (float)ERK_FS));
+    body2.shape = (int32_t)((float)clampi(shape_pct, 0, 100) * 0.01f * 32767.0f);
     body2.rel = (uint32_t)(1073741824.0f * exp2_f(-3.0f * 3.3219281f * (float)ERK_BLOCK * 1000.0f / (r * (float)ERK_FS)));
     body2.b0 = (int32_t)(32768.0f * b0 / a0);
     body2.b1 = (int32_t)(32768.0f * b1 / a0);
@@ -1701,9 +1701,12 @@ static void body2_block(int32_t *L, int32_t *R)
                 p->env = 1u << 30;
                 p->peaked = 1;
             }
-        } else {                                       /* decay, then hold at sustain for as long as it's down */
-            int32_t diff = body2.sus - (int32_t)p->env;
-            p->env = (uint32_t)((int32_t)p->env + muls(diff, (int32_t)body2.dec, 30));
+        } else {                                       /* decay: keeps falling for as long as the key's down, no
+                                                         * plateau -- SHAPE blends the exponential step (natural)
+                                                         * and the linear one (constant rate) that set its curve */
+            int32_t exp_amt = muls((int32_t)p->env, (int32_t)body2.dec, 30);
+            int32_t amt = exp_amt + muls(body2.dec_lin - exp_amt, body2.shape, 15);
+            p->env = (uint32_t)(amt >= (int32_t)p->env ? 0 : (int32_t)p->env - amt);
         }
         tg = (int32_t)(((((((p->env >> 15) * (uint32_t)p->amp) >> 15) * (uint32_t)body2.level) >> 15) * 8192u) >> 15);
         if (!any) {
@@ -1714,12 +1717,13 @@ static void body2_block(int32_t *L, int32_t *R)
         if (p->state == BV_REL && p->env < (1u << 16))
             p->state = BV_FREE;
     }
-    if (!any && body2_fy1 > -64 && body2_fy1 < 64 && body2_fy2 > -64 && body2_fy2 < 64 &&
-        body2_lpz > -64 && body2_lpz < 64)
+    if (!any) {                    /* no voice sounding: anything left in the filter chain is a fixed-point limit
+                                     * cycle, not a real decay (its own natural tail is under ~1ms either way,
+                                     * since a voice only frees once its own envelope is already this quiet) --
+                                     * kill it outright rather than wait for it to look small enough to be "done",
+                                     * which a stuck limit cycle never does on its own */
         body2_fx1 = body2_fx2 = body2_fy1 = body2_fy2 = body2_lpz = 0;
-    if (any || body2_fy1 || body2_fy2 || body2_lpz) {
-        if (!any)
-            memset(pm, 0, sizeof pm);
+    } else {
         body2_mix(pm, L, R);
     }
 }

@@ -3,7 +3,11 @@
 wait 200
 expect boot 1
 
-# PG_PARA: 1/7 MULTI-SMP -> ... -> 4/7 LEVELS (3 taps)
+# NOTE: tap EDIT's PG_PARA navigation only exists under SMK_NATIVE_STAGE, which is 0 on this host build
+# (BOARD_SMK37 && !defined(PLAT_HOST)) -- so the "turn K1/K2/K3" isolation below is a no-op here, and this
+# test actually exercises sample+wood+body together at their shipped defaults, not BODY alone. It still
+# catches a real regression in BODY's own envelope (the delta between two runs moves with BODY's change),
+# just not as a clean isolated measurement; real isolation needs testing on actual SMK_NATIVE_STAGE hardware.
 tap EDIT
 wait 20
 tap EDIT
@@ -12,8 +16,6 @@ tap EDIT
 wait 20
 tap EDIT
 wait 20
-
-# K1 = smp.lv (100 -> 0), K2 = wood (90 -> 0), K3 = body (70 -> 100): isolate BODY, as loud as it gets
 turn K1 -40
 wait 20
 turn K2 -40
@@ -21,7 +23,7 @@ wait 20
 turn K3 10
 wait 20
 
-# 5/7 BODY ENV (1 more tap): leave attack/decay/sustain/release at their shipped defaults
+# 5/7 BODY ENV (1 more tap): leave attack/decay/shape/release at their shipped defaults
 tap EDIT
 wait 20
 

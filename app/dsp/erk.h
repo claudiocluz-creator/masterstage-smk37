@@ -86,13 +86,14 @@ int erk_pad_active(void);                     /* pad notes sounding */
 void erk_set_wood(int level_q15);
 /* BODY (piano-kind banks only): one small harmonic wavetable a note, pitched to the key struck and enveloped like
  * the pad layer -- the Rhodes engine's body-loop trick (eng_ep.c), reused here: unlike WOOD it tracks the note
- * and dies with it, so it can't linger as a fixed drone. A full ADSR, not just attack/release: decay_ms is how
- * long it takes to settle from its attack peak down to sustain_pct (0..100; 0 = dies away to nothing even while
- * the note's still held, 100 = never decays, holds at full for as long as it's down), then release_ms after
- * note-off same as before. Its own tone is a peaking/bell EQ (freq_hz 60..6000, gain_db -15..+15, q_x10 3..50
- * i.e. Q 0.3..5.0) that bumps one frequency and its neighbors, rather than a plain open/closed lowpass -- plus,
- * after that EQ, a plain one-pole lowpass cutoff (cutoff_hz 200..10000) to just open or close the whole thing */
-void erk_set_body(int level_q15, int attack_ms, int decay_ms, int sustain_pct, int release_ms,
+ * and dies with it, so it can't linger as a fixed drone. A full ADSR, not just attack/release, but with no
+ * sustain plateau: a struck body never holds at one level, it keeps settling the whole time the key's down, at
+ * decay_ms's pace, shaped by shape_pct (0..100: 0 pure exponential/natural, 100 pure linear/constant rate, a
+ * harder stop) -- then release_ms's own pace once note-off starts a fresh fall toward silence. Its own tone is
+ * a peaking/bell EQ (freq_hz 60..6000, gain_db -15..+15, q_x10 3..50 i.e. Q 0.3..5.0) that bumps one frequency
+ * and its neighbors, rather than a plain open/closed lowpass -- plus, after that EQ, a plain one-pole lowpass
+ * cutoff (cutoff_hz 200..10000) to just open or close the whole thing */
+void erk_set_body(int level_q15, int attack_ms, int decay_ms, int shape_pct, int release_ms,
                   int freq_hz, int gain_db, int q_x10, int cutoff_hz);
 /* the raw sampled voices' own output level (Nord etc.), independent of WOOD and BODY, which are their own
  * separate buses and keep sounding at their own level even if this is turned all the way down */

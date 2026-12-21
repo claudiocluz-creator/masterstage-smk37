@@ -209,17 +209,17 @@ static uint8_t stage_comp_thresh = 35u;
 static uint8_t stage_comp_ratio = 4u;
 static uint16_t stage_comp_att_ms = 8u;
 static uint16_t stage_comp_rel_ms = 300u;
-/* BODY's own ADSR (attack/decay/sustain/release) and its tone, a peaking/bell EQ rather than a plain
+/* BODY's own ADSR (attack/decay/shape/release, no sustain plateau -- a struck body keeps settling the whole
+ * time the key's down, same as a real piano string) and its tone, a peaking/bell EQ rather than a plain
  * open/closed lowpass: freq (where the bump sits), gain (how much; 50 = flat/no-op) and q (how wide/narrow it
  * is). All seven are 0..100 knob positions, mapped below the same log-scale-knob recipe as the pad layer's own
- * lay_*_ms/lay_tone_hz -- except sustain, which is already the percentage erk_set_body itself wants. Sustain
- * below 100 is what makes a held note actually settle down instead of ringing at full forever: decay is how
- * long that settling takes, sustain is the level it settles to. Release (how long it keeps ringing after
- * note-off) tops out at 20s -- long enough that, in practice, BODY never gets there while held, since a note
- * past its decay just sits at sustain for as long as it's down; see erk_set_body. */
+ * lay_*_ms/lay_tone_hz -- except shape, which is already the percentage erk_set_body itself wants. Decay is how
+ * fast it settles toward silence while held; shape is its curve, 0 exponential (trails off near the end) to
+ * 100 linear (constant rate, a harder stop). Release (how long it keeps falling after note-off) tops out at
+ * 20s; see erk_set_body. */
 static uint8_t stage_body_att = 13u;
 static uint8_t stage_body_dec = 50u;
-static uint8_t stage_body_sus = 20u;
+static uint8_t stage_body_shape = 0u;
 static uint8_t stage_body_rel = 40u;
 static uint8_t stage_body_freq = 55u;
 static uint8_t stage_body_gain = 75u;
@@ -249,7 +249,7 @@ static void apply_settings(void)
                 lay_tone_hz(set.lay_tone));
     erk_set_wood(q15_of(stage_wood_lvl));
     erk_set_body(q15_of(stage_body_lvl), body_att_ms((int)stage_body_att), body_dec_ms((int)stage_body_dec),
-                 (int)stage_body_sus, body_rel_ms((int)stage_body_rel), body_freq_hz((int)stage_body_freq),
+                 (int)stage_body_shape, body_rel_ms((int)stage_body_rel), body_freq_hz((int)stage_body_freq),
                  body_gain_db((int)stage_body_gain), body_q_x10((int)stage_body_q), body_cutoff_hz((int)stage_body_cut));
     erk_set_sample_level(q15_of(stage_smp_lvl));
     erk_set_compressor((int)stage_comp_thresh, (int)stage_comp_ratio, (int)stage_comp_att_ms, (int)stage_comp_rel_ms);
@@ -858,7 +858,7 @@ int app_sysex(const uint8_t *p, uint32_t n)
              * p[25..26] (optional, n>=28) = comp_rel_lo/hi; p[27] (optional, n>=29) = body_rel; p[28]
              * (optional, n>=30) = body_freq; p[29] (optional, n>=31) = body_gain; p[30] (optional, n>=32) =
              * body_q; p[31] (optional, n>=33) = body_att; p[32] (optional, n>=34) = body_dec; p[33]
-             * (optional, n>=35) = body_sus */
+             * (optional, n>=35) = body_shape */
             set.tone     = (uint8_t)clamp((int)(p[5] & 0x7Fu), 0, 3);
             set.brill    = (uint8_t)clamp((int)(p[6] & 0x7Fu), 0, 100);
             set.layer    = (uint8_t)clamp((int)(p[7] & 0x7Fu), 0, 100);
@@ -908,12 +908,12 @@ int app_sysex(const uint8_t *p, uint32_t n)
             if (n >= 34u)
                 stage_body_dec = (uint8_t)clamp((int)(p[32] & 0x7Fu), 0, 100);
             if (n >= 35u)
-                stage_body_sus = (uint8_t)clamp((int)(p[33] & 0x7Fu), 0, 100);
+                stage_body_shape = (uint8_t)clamp((int)(p[33] & 0x7Fu), 0, 100);
             if (n >= 36u)
                 stage_body_cut = (uint8_t)clamp((int)(p[34] & 0x7Fu), 0, 100);
             if (n >= 21u)
                 erk_set_body(q15_of((int)stage_body_lvl), body_att_ms((int)stage_body_att),
-                             body_dec_ms((int)stage_body_dec), (int)stage_body_sus,
+                             body_dec_ms((int)stage_body_dec), (int)stage_body_shape,
                              body_rel_ms((int)stage_body_rel), body_freq_hz((int)stage_body_freq),
                              body_gain_db((int)stage_body_gain), body_q_x10((int)stage_body_q),
                              body_cutoff_hz((int)stage_body_cut));
@@ -940,7 +940,7 @@ int app_sysex(const uint8_t *p, uint32_t n)
                                 stage_body_q,
                                 stage_body_att,
                                 stage_body_dec,
-                                stage_body_sus,
+                                stage_body_shape,
                                 stage_body_cut,
                                 0xF7u};
             plat_sysex_send(ack, 36u);
@@ -1653,13 +1653,13 @@ static void knobs_of(int page, knob_t *k)
             k[1].label = "wood"; pct_text(k[1].value, stage_wood_lvl); k[1].amt = stage_wood_lvl / 100.0f;
             k[2].label = "body"; pct_text(k[2].value, stage_body_lvl); k[2].amt = stage_body_lvl / 100.0f;
         } else if (stage_para_sub == 4u) {
-            /* 5/7 BODY ENV: a full ADSR, not just attack/release -- K2/K3 (decay/sustain) are what let a held
-             * note actually settle down instead of ringing at full forever (sustain 100 = the old behaviour) */
+            /* 5/7 BODY ENV: a full ADSR with no sustain plateau -- decay keeps falling the whole time the key's
+             * down, shape sets its curve (0 exponential .. 100 linear, a harder stop) */
             k[0].label = "b.att"; secs_text(k[0].value, body_att_ms((int)stage_body_att));
             k[0].amt = stage_body_att / 100.0f;
             k[1].label = "b.dec"; secs_text(k[1].value, body_dec_ms((int)stage_body_dec));
             k[1].amt = stage_body_dec / 100.0f;
-            k[2].label = "b.sus"; pct_text(k[2].value, stage_body_sus); k[2].amt = stage_body_sus / 100.0f;
+            k[2].label = "b.shp"; pct_text(k[2].value, stage_body_shape); k[2].amt = stage_body_shape / 100.0f;
             k[3].label = "b.rel"; secs_text(k[3].value, body_rel_ms((int)stage_body_rel));
             k[3].amt = stage_body_rel / 100.0f;
         } else if (stage_para_sub == 5u) {
@@ -2036,7 +2036,7 @@ static void knob_turn(int page, int i, int d)
             } else if (i == 2) {
                 stage_body_lvl = (uint8_t)clamp((int)stage_body_lvl + d * 3, 0, 100);
                 erk_set_body(q15_of((int)stage_body_lvl), body_att_ms((int)stage_body_att),
-                             body_dec_ms((int)stage_body_dec), (int)stage_body_sus,
+                             body_dec_ms((int)stage_body_dec), (int)stage_body_shape,
                              body_rel_ms((int)stage_body_rel), body_freq_hz((int)stage_body_freq),
                              body_gain_db((int)stage_body_gain), body_q_x10((int)stage_body_q),
                              body_cutoff_hz((int)stage_body_cut));
@@ -2047,11 +2047,11 @@ static void knob_turn(int page, int i, int d)
             else if (i == 1)
                 stage_body_dec = (uint8_t)clamp((int)stage_body_dec + d * 3, 0, 100);
             else if (i == 2)
-                stage_body_sus = (uint8_t)clamp((int)stage_body_sus + d * 3, 0, 100);
+                stage_body_shape = (uint8_t)clamp((int)stage_body_shape + d * 3, 0, 100);
             else if (i == 3)
                 stage_body_rel = (uint8_t)clamp((int)stage_body_rel + d * 3, 0, 100);
             erk_set_body(q15_of((int)stage_body_lvl), body_att_ms((int)stage_body_att),
-                         body_dec_ms((int)stage_body_dec), (int)stage_body_sus,
+                         body_dec_ms((int)stage_body_dec), (int)stage_body_shape,
                          body_rel_ms((int)stage_body_rel), body_freq_hz((int)stage_body_freq),
                          body_gain_db((int)stage_body_gain), body_q_x10((int)stage_body_q),
                          body_cutoff_hz((int)stage_body_cut));
@@ -2065,7 +2065,7 @@ static void knob_turn(int page, int i, int d)
             else if (i == 3)
                 stage_body_cut = (uint8_t)clamp((int)stage_body_cut + d * 3, 0, 100);
             erk_set_body(q15_of((int)stage_body_lvl), body_att_ms((int)stage_body_att),
-                         body_dec_ms((int)stage_body_dec), (int)stage_body_sus,
+                         body_dec_ms((int)stage_body_dec), (int)stage_body_shape,
                          body_rel_ms((int)stage_body_rel), body_freq_hz((int)stage_body_freq),
                          body_gain_db((int)stage_body_gain), body_q_x10((int)stage_body_q),
                          body_cutoff_hz((int)stage_body_cut));
