@@ -575,8 +575,10 @@ void erk_note_on(int key, int vel)
     a = a > k->a_floor ? a : k->a_floor;
     v->a = a << 8;
     v->a_floor = (k->a_floor < a ? k->a_floor : a) << 8;
-    v->a2 = (mbk && mbk->kind == MS_KIND_PIANO && cf_on)
-        ? (cf_floor_a + (((cf_top_a - cf_floor_a) * vel) / 127)) << 8
+    v->a2 = (mbk && mbk->kind == MS_KIND_PIANO && cf_on)                /* squared, not linear: a felt-soft or
+         * medium hit (most of a real keybed's low end) should still read as closed -- only a genuinely hard
+         * strike earns the top */
+        ? (cf_floor_a + (((cf_top_a - cf_floor_a) * (vel * vel)) / (127 * 127))) << 8
         : 16384 << 8;
     v->dark = k->dark;
     if (mbk) {
