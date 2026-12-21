@@ -790,12 +790,23 @@ int app_sysex(const uint8_t *p, uint32_t n)
             plat_sysex_send(ack, 7u);
             return 1;
         } else if (cmd == 0x61u && n >= 8u) {
-            /* Data chunk: pairs of nibbles (hi, lo) -> raw bytes into sd_sample_arena */
+            /* Data chunk: pairs of nibbles (hi, lo) -> raw bytes into sd_sample_arena.
+             * Acked (0x6C) so the sender waits for each chunk to drain: the USB-MIDI SysEx
+             * mailbox (base/bsp/chip/usb.c sx_collect/sx_ready) holds only one frame at a
+             * time and silently drops the next one if it starts arriving before the main
+             * loop consumes the last -- flooding chunks without this handshake corrupts
+             * usb_msb_pos (and can drop the final 0x62 commit itself) under real USB-MIDI
+             * timing, even though nothing in this function looks wrong in isolation. */
             uint8_t *dst = sd_loader_arena_ptr();
+            uint8_t ack[9] = {0xF0u, 0x7Du, 0x4Du, 0x53u, 0x6Cu, 0u, 0u, 0u, 0xF7u};
             uint32_t i;
             for (i = 5u; i + 1u < n - 1u && usb_msb_pos < SD_ARENA_BYTES; i += 2u) {
                 dst[usb_msb_pos++] = (uint8_t)(((p[i] & 0x0Fu) << 4) | (p[i + 1u] & 0x0Fu));
             }
+            ack[5] = (uint8_t)(usb_msb_pos & 0x7Fu);
+            ack[6] = (uint8_t)((usb_msb_pos >> 7) & 0x7Fu);
+            ack[7] = (uint8_t)((usb_msb_pos >> 14) & 0x7Fu);
+            plat_sysex_send(ack, 9u);
             return 1;
         } else if (cmd == 0x62u && n >= 10u) {
             /* Commit & activate live MSB1 bank from RAM arena */

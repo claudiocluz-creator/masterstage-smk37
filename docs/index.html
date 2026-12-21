@@ -977,7 +977,7 @@ const FACTORY_DRUMS = [
 ];
 
 let midiAccess = null, midiOut = null, midiIn = null;
-let pendingMsbAck = null;
+let pendingMsbAck = null, pendingChunkAck = null;
 let selectedUser = 0, selectedSetlist = 0, selectedDrum = 0;
 let drumKit = FACTORY_DRUMS.map(d => ({ ...d }));
 let userCache = Array.from({length: 16}, (_, i) => ({ name: `USER ${i+1}`, bytes: null }));
@@ -1118,6 +1118,11 @@ function onMidiMsg(ev) {
   if (d[2] === 0x4D && d[3] === 0x53) {
     if (d[4] === 0x63 && pendingMsbAck) {
       const resolve = pendingMsbAck; pendingMsbAck = null; resolve(d[5]);
+      return;
+    }
+    if (d[4] === 0x6C && pendingChunkAck) {
+      const resolve = pendingChunkAck; pendingChunkAck = null;
+      resolve((d[5] & 0x7F) | ((d[6] & 0x7F) << 7) | ((d[7] & 0x7F) << 14));
       return;
     }
     if (d[4] === 0x6B && d.length >= 16) {
@@ -1985,9 +1990,21 @@ $('btnSmpSendUSB').onclick = async () => {
       const msg = [0xF0, 0x7D, 0x4D, 0x53, 0x61];
       for (let i = off; i < end; i++) { msg.push((msb[i] >> 4) & 0x0F, msb[i] & 0x0F); }
       msg.push(0xF7);
-      midiOut.send(msg);
+      // Wait for the device's per-chunk ack (0x6C) before sending the next one: its USB-MIDI
+      // SysEx inbox holds only one frame at a time and silently drops whatever arrives next if
+      // this one hasn't been drained yet, so blasting chunks without this handshake corrupts
+      // the upload (or drops the final commit) even though it looks fine from here.
+      const confirmedPos = await new Promise((resolve) => {
+        pendingChunkAck = resolve;
+        setTimeout(() => { if (pendingChunkAck) { pendingChunkAck = null; resolve(-1); } }, 1500);
+        midiOut.send(msg);
+      });
+      if (confirmedPos !== end) {
+        throw new Error(confirmedPos === -1
+          ? `Sem confirmação do SMK-37 no pedaço em ${off} B (atualize o firmware para a build com ack por pedaço).`
+          : `Posição divergente após o pedaço em ${off} B (device=${confirmedPos}, esperado=${end}).`);
+      }
       $('smpProgBar').style.width = Math.round((end / sz) * 100) + '%';
-      if ((off / CHUNK) % 8 === 0) await new Promise(r => setTimeout(r, 8));
     }
     const a = +$('smpAtt').value, r = +$('smpRel').value;
     const ack = await new Promise((resolve) => {
