@@ -1494,6 +1494,14 @@ static void wood_block(int32_t *L, int32_t *R)
         L[i] += y;
         R[i] += y;
     }
+    for (m = 0; m < WOOD_NMODES; m++) {          /* a two-pole resonator this high-Q can settle into a fixed-point
+                                                   * limit cycle well short of true zero and ring there forever --
+                                                   * inaudible alone (the threshold's tiny) but it never stops on
+                                                   * its own, which reads as a constant low hum under everything */
+        woodmode *b = &wud[m];
+        if (b->y1 > -64 && b->y1 < 64 && b->y2 > -64 && b->y2 < 64)
+            b->y1 = b->y2 = 0;
+    }
 }
 
 /* ---------------------------------------------------------------- BODY: a tuned body, one oscillator a note

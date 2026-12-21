@@ -199,7 +199,7 @@ static void touch_build(void)
 
 static int q15_of(int pct) { return pct * 32767 / 100; }
 #define REL_FULL 9000                    /* the release noise at 100: 1.1's level (Q15) */
-static uint8_t stage_wood_lvl = 90u;     /* Multi-Sampler WOOD: fixed-pitch soundboard resonance, 0..100 (erk_set_wood) */
+static uint8_t stage_wood_lvl = 25u;      /* Multi-Sampler WOOD: fixed-pitch soundboard resonance, 0..100 (erk_set_wood) */
 static uint8_t stage_body_lvl = 70u;     /* Multi-Sampler BODY: per-note tuned body, 0..100 (erk_set_body) */
 static uint8_t stage_smp_lvl = 100u;     /* Multi-Sampler raw sample (Nord etc.) level, 0..100 (erk_set_sample_level) */
 /* Multi-Sampler compressor (whole motor-1 bus): threshold %, ratio N:1 (1 = off, no cost), attack/release ms.
