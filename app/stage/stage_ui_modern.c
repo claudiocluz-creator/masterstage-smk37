@@ -478,7 +478,7 @@ static void ms_page_cb(void)
                 } else if (sub == 4) {
                     cv_text(128, 40, &FONT_T, "REL: RINGS ON", MS_DIM);
                     cv_text(128, 56, &FONT_T, "AFTER KEY-UP", MS_DIM);
-                    cv_text(128, 72, &FONT_T, "TONE: OPEN/CLOSED", MS_DIM);
+                    cv_text(128, 72, &FONT_T, "TONE: PEAK EQ", MS_DIM);
                 } else if (sub == 5) {
                     cv_text(128, 40, &FONT_T, "LOWER THR = MORE", MS_DIM);
                     cv_text(128, 56, &FONT_T, "AUTO MAKEUP ON", MS_DIM);

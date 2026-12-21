@@ -909,8 +909,14 @@
           <input type="range" id="smpBodyRel" min="0" max="100" step="1" value="40"><span class="val" id="smpBodyRelV">40</span>
         </div>
         <div class="row">
-          <label>BODY — Tone (mais fechado/grave ↔ mais aberto/brilhante)</label>
-          <input type="range" id="smpBodyTone" min="0" max="100" step="1" value="55"><span class="val" id="smpBodyToneV">55</span>
+          <label>BODY — Tone: Frequência (onde o realce do EQ incide)</label>
+          <input type="range" id="smpBodyFreq" min="0" max="100" step="1" value="55"><span class="val" id="smpBodyFreqV">55</span>
+        </div>
+        <div class="row"><label>BODY — Tone: Ganho (50 = neutro; acima realça, abaixo corta)</label>
+          <input type="range" id="smpBodyGain" min="0" max="100" step="1" value="75"><span class="val" id="smpBodyGainV">75</span>
+        </div>
+        <div class="row"><label>BODY — Tone: Largura (Q; baixo = realce largo/suave, alto = estreito/cirúrgico)</label>
+          <input type="range" id="smpBodyQ" min="0" max="100" step="1" value="43"><span class="val" id="smpBodyQV">43</span>
         </div>
         <div class="row" style="margin-top:10px;border-top:1px solid var(--border);padding-top:10px;">
           <label>Compressor — Threshold (% da escala de uma nota; mais baixo = mais ganho de compensação automático na cauda)</label>
@@ -1156,9 +1162,19 @@ function onMidiMsg(ev) {
         l2Log += ` bodyRel=${bRel}`;
       }
       if (d.length >= 30) {
-        const bTone = d[28];
-        $('smpBodyTone').value = bTone; $('smpBodyToneV').textContent = bTone;
-        l2Log += ` bodyTone=${bTone}`;
+        const bFreq = d[28];
+        $('smpBodyFreq').value = bFreq; $('smpBodyFreqV').textContent = bFreq;
+        l2Log += ` bodyFreq=${bFreq}`;
+      }
+      if (d.length >= 31) {
+        const bGain = d[29];
+        $('smpBodyGain').value = bGain; $('smpBodyGainV').textContent = bGain;
+        l2Log += ` bodyGain=${bGain}`;
+      }
+      if (d.length >= 32) {
+        const bQ = d[30];
+        $('smpBodyQ').value = bQ; $('smpBodyQV').textContent = bQ;
+        l2Log += ` bodyQ=${bQ}`;
       }
       log(`RX Sampler Live: tone=${d[5]} brill=${d[6]} padLv=${d[7]} padBr=${d[8]} curve=${d[9]} cfOn=${d[10]} cfAt=${cfAt} cfTm=${cfTm}${l2Log}`);
     }
@@ -1880,12 +1896,13 @@ function sendSamplerLive() {
   const wood = +$('smpWood').value, body = +$('smpBody').value, smpLvl = +$('smpLvl').value;
   const cThr = +$('smpCompThr').value, cRat = +$('smpCompRat').value;
   const cAtt = +$('smpCompAtt').value, cRel = +$('smpCompRel').value;
-  const bRel = +$('smpBodyRel').value, bTone = +$('smpBodyTone').value;
+  const bRel = +$('smpBodyRel').value, bFreq = +$('smpBodyFreq').value;
+  const bGain = +$('smpBodyGain').value, bQ = +$('smpBodyQ').value;
   midiOut.send([0xF0, 0x7D, 0x4D, 0x53, 0x69, tone, brill, padLv, padBr, curve, cfOn,
                 cfAt & 0x7F, (cfAt >> 7) & 0x7F, cfTm & 0x7F, (cfTm >> 7) & 0x7F,
                 l2Cut & 0x7F, l2Rel & 0x7F, (l2Rel >> 7) & 0x7F, wood & 0x7F, body & 0x7F, smpLvl & 0x7F,
                 cThr & 0x7F, cRat & 0x7F, cAtt & 0x7F, (cAtt >> 7) & 0x7F, cRel & 0x7F, (cRel >> 7) & 0x7F,
-                bRel & 0x7F, bTone & 0x7F, 0xF7]);
+                bRel & 0x7F, bFreq & 0x7F, bGain & 0x7F, bQ & 0x7F, 0xF7]);
 }
 $('smpTone').onchange = sendSamplerLive;
 $('smpCurve').onchange = sendSamplerLive;
@@ -1893,7 +1910,8 @@ $('smpCfOn').onchange = sendSamplerLive;
 [['smpBrill', 'smpBrillV'], ['smpPadLv', 'smpPadLvV'], ['smpPadBr', 'smpPadBrV'],
  ['smpCfAt', 'smpCfAtV'], ['smpCfTm', 'smpCfTmV'],
  ['smpL2Cut', 'smpL2CutV'], ['smpL2Rel', 'smpL2RelV'], ['smpWood', 'smpWoodV'], ['smpBody', 'smpBodyV'],
- ['smpBodyRel', 'smpBodyRelV'], ['smpBodyTone', 'smpBodyToneV'],
+ ['smpBodyRel', 'smpBodyRelV'], ['smpBodyFreq', 'smpBodyFreqV'],
+ ['smpBodyGain', 'smpBodyGainV'], ['smpBodyQ', 'smpBodyQV'],
  ['smpLvl', 'smpLvlV'], ['smpCompThr', 'smpCompThrV'], ['smpCompRat', 'smpCompRatV'],
  ['smpCompAtt', 'smpCompAttV'], ['smpCompRel', 'smpCompRelV']].forEach(([id, vid]) => {
   $(id).oninput = () => { $(vid).textContent = $(id).value; sendSamplerLive(); };

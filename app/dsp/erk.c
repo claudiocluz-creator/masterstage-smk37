@@ -1512,28 +1512,46 @@ static bodyv bv[ERK_BODYV];
 static struct {
     volatile int32_t level;     /* Q15: 0 off */
     volatile uint32_t att, rel; /* Q30: the attack's step a block, the release's factor a block */
-    volatile int32_t lp;        /* the bus's low pass, Q15 */
-} body2 = {0, 1u << 28, 1040000000u, 7000};
-static int32_t body2_yl, body2_yr;
+    volatile int32_t b0, b1, b2; /* the bus's peaking EQ, feedforward, Q15 */
+    volatile int32_t a1, a2;     /* ... and its feedback, Q28 (erk_set_body) */
+} body2 = {0, 1u << 28, 1040000000u, 32768, 0, 0, 0, 0};
+static int32_t body2_fx1, body2_fx2, body2_fy1, body2_fy2;   /* the EQ's own state (mono: L and R stay identical) */
 
-void erk_set_body(int level_q15, int attack_ms, int release_ms, int tone_hz)
+/* a peaking/bell EQ (RBJ cookbook) standing in for "tone": freq_hz (60..6000, the center it bumps), gain_db
+ * (-15..+15, how much; 0 = flat/no-op), q_x10 (Q*10, 3..50 i.e. 0.3..5.0, how wide the bump is) -- "destacar uma
+ * frequencia e as proximas dela" rather than a plain open/closed lowpass. sin/cos of w0 come from the same
+ * quarter-wave sinq() trick WOOD's modes use (w0 here is always well under pi/2, same as WOOD's tiny thetas). */
+void erk_set_body(int level_q15, int attack_ms, int release_ms, int freq_hz, int gain_db, int q_x10)
 {
     /* release goes up to 20s: long enough that, for anything but an unusually long-held note, BODY simply never
      * gets to its release phase at all -- which is what "the knob at max keeps it sounding the whole time the
      * note's held" actually means here, since a held note (state BV_ON/BV_SUST) never decays on its own; only a
      * note-off starts the countdown this release time controls. */
     float a = (float)clampi(attack_ms, 2, 2000), r = (float)clampi(release_ms, 20, 20000);
-    float fc = (float)clampi(tone_hz, 200, 12000);
+    float fc = (float)clampi(freq_hz, 60, 6000);
+    float Q = (float)clampi(q_x10, 3, 50) * 0.1f;
+    float gdb = (float)clampi(gain_db, -15, 15);
+    float A = exp2_f(gdb * 3.3219281f / 40.0f);              /* 10^(gain/40): log2(10) == 3.3219281 */
+    float w0 = 6.2831853f * fc / (float)ERK_FS;
+    int32_t q15 = (int32_t)(w0 * (2.0f / 3.14159265f) * 32767.0f);
+    float sw = (float)sinq(q15) / 32767.0f, cw = (float)sinq(32767 - q15) / 32767.0f;   /* sin/cos(w0) */
+    float alpha = sw / (2.0f * Q);
+    float b0 = 1.0f + alpha * A, b1 = -2.0f * cw, b2 = 1.0f - alpha * A;
+    float a0 = 1.0f + alpha / A, a1 = -2.0f * cw, a2 = 1.0f - alpha / A;
     body2.att = (uint32_t)(1073741824.0f * (float)ERK_BLOCK * 1000.0f / (a * (float)ERK_FS));
     body2.rel = (uint32_t)(1073741824.0f * exp2_f(-3.0f * 3.3219281f * (float)ERK_BLOCK * 1000.0f / (r * (float)ERK_FS)));
-    body2.lp = (int32_t)(32767.0f * (1.0f - exp2_f(-6.2831853f * 1.4426950f * fc / (float)ERK_FS)));
+    body2.b0 = (int32_t)(32768.0f * b0 / a0);
+    body2.b1 = (int32_t)(32768.0f * b1 / a0);
+    body2.b2 = (int32_t)(32768.0f * b2 / a0);
+    body2.a1 = (int32_t)(268435456.0f * a1 / a0);            /* Q28: a1/a2 can near +-2, Q30 would risk overflow */
+    body2.a2 = (int32_t)(268435456.0f * a2 / a0);
     body2.level = clampi(level_q15, 0, 32767);
 }
 
 static void body2_reset(void)
 {
     memset(bv, 0, sizeof bv);
-    body2_yl = body2_yr = 0;
+    body2_fx1 = body2_fx2 = body2_fy1 = body2_fy2 = 0;
 }
 
 static void body2_on(int key, int vel)
@@ -1597,7 +1615,7 @@ static void body2_panic(void)
 
 /* one BODY note's block: a single 64-point wavetable oscillator, linearly interpolated, ramped to its target
  * gain over the block (same shape as pad_run, one oscillator instead of two) */
-static __attribute__((noinline)) void body2_run(bodyv *p, int32_t *L, int32_t *R, int32_t dg, uint32_t inc)
+static __attribute__((noinline)) void body2_run(bodyv *p, int32_t *out, int32_t dg, uint32_t inc)
 {
     uint32_t a = p->ph;
     int32_t g = p->g;
@@ -1608,30 +1626,33 @@ static __attribute__((noinline)) void body2_run(bodyv *p, int32_t *L, int32_t *R
         int32_t x = x0 + (((x1 - x0) * (int32_t)((a >> 18) & 255u)) >> 8);   /* int8 table -> int16-ish scale */
         a += inc;
         g += dg;
-        L[i] += (x * (g >> 15)) >> MIXSH;
-        R[i] += (x * (g >> 15)) >> MIXSH;
+        out[i] += (x * (g >> 15)) >> MIXSH;
     }
     p->ph = a;
     p->g = g;
 }
 
-static __attribute__((noinline)) void body2_mix(const int32_t *pl, const int32_t *pr, int32_t *L, int32_t *R, int32_t a)
+/* pl/pr out of body2_run are always identical (every voice writes the same mono value to both), so the EQ only
+ * needs to run once a block, mono, same as WOOD's single shared bank -- then the one result goes to both channels */
+static __attribute__((noinline)) void body2_mix(const int32_t *pl, int32_t *L, int32_t *R)
 {
+    int32_t x1 = body2_fx1, x2 = body2_fx2, y1 = body2_fy1, y2 = body2_fy2;
     int i;
-    int32_t yl = body2_yl, yr = body2_yr;
     for (i = 0; i < ERK_BLOCK; i++) {
-        yl += (((pl[i] - yl) >> 5) * a) >> 10;
-        yr += (((pr[i] - yr) >> 5) * a) >> 10;
-        L[i] += yl;
-        R[i] += yr;
+        int32_t x0 = pl[i];
+        int32_t y = muls(body2.b0, x0, 15) + muls(body2.b1, x1, 15) + muls(body2.b2, x2, 15)
+                  - muls(body2.a1, y1, 28) - muls(body2.a2, y2, 28);
+        x2 = x1; x1 = x0;
+        y2 = y1; y1 = y;
+        L[i] += y;
+        R[i] += y;
     }
-    body2_yl = yl;
-    body2_yr = yr;
+    body2_fx1 = x1; body2_fx2 = x2; body2_fy1 = y1; body2_fy2 = y2;
 }
 
 static void body2_block(int32_t *L, int32_t *R)
 {
-    int32_t pl[ERK_BLOCK], pr[ERK_BLOCK];
+    int32_t pm[ERK_BLOCK];        /* mono: every voice writes the same value, see body2_mix */
     int i, any = 0;
     for (i = 0; i < ERK_BODYV; i++) {
         bodyv *p = &bv[i];
@@ -1647,22 +1668,19 @@ static void body2_block(int32_t *L, int32_t *R)
         }
         tg = (int32_t)(((((((p->env >> 15) * (uint32_t)p->amp) >> 15) * (uint32_t)body2.level) >> 15) * 8192u) >> 15);
         if (!any) {
-            memset(pl, 0, sizeof pl);
-            memset(pr, 0, sizeof pr);
+            memset(pm, 0, sizeof pm);
             any = 1;
         }
-        body2_run(p, pl, pr, ((tg << 15) - p->g) / ERK_BLOCK, p->inc);
+        body2_run(p, pm, ((tg << 15) - p->g) / ERK_BLOCK, p->inc);
         if (p->state == BV_REL && p->env < (1u << 16))
             p->state = BV_FREE;
     }
-    if (!any && body2_yl > -64 && body2_yl < 64 && body2_yr > -64 && body2_yr < 64)
-        body2_yl = body2_yr = 0;
-    if (any || body2_yl || body2_yr) {
-        if (!any) {
-            memset(pl, 0, sizeof pl);
-            memset(pr, 0, sizeof pr);
-        }
-        body2_mix(pl, pr, L, R, body2.lp);
+    if (!any && body2_fy1 > -64 && body2_fy1 < 64 && body2_fy2 > -64 && body2_fy2 < 64)
+        body2_fx1 = body2_fx2 = body2_fy1 = body2_fy2 = 0;
+    if (any || body2_fy1 || body2_fy2) {
+        if (!any)
+            memset(pm, 0, sizeof pm);
+        body2_mix(pm, L, R);
     }
 }
 
@@ -1671,7 +1689,7 @@ static void body2_block(int32_t *L, int32_t *R)
  * 44.1 kHz -- plenty fine for a compressor's attack/release). thresh is 0-100% of a single full-velocity voice's
  * own reference scale (the "mix scale 2^18" other buses here share); ratio 1 (transparent, no cost at all,
  * the default) .. 20 (:1); attack/release ms become one-pole coefficients at control rate (erk_set_compressor),
- * same recipe as body2.lp's tone and the pad layer's envelopes. Gain is linearly ramped across the block (like
+ * same recipe as the pad layer's envelopes. Gain is linearly ramped across the block (like
  * body2_run's dg) so a block boundary never clicks.
  *
  * Auto makeup gain, tied to thresh: a short piano sample's tail gets quiet fast (less flash for more notes),
