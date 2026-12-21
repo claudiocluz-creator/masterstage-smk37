@@ -85,11 +85,14 @@ int erk_pad_active(void);                     /* pad notes sounding */
  * key struck. level_q15 0 = off (no cost at all, same as before this existed) */
 void erk_set_wood(int level_q15);
 /* BODY (piano-kind banks only): one small harmonic wavetable a note, pitched to the key struck and enveloped like
- * the pad layer (attack/release ms) -- the Rhodes engine's body-loop trick (eng_ep.c), reused here: unlike WOOD
- * it tracks the note and dies with it, so it can't linger as a fixed drone. Its own tone is a peaking/bell EQ
- * (freq_hz 60..6000, gain_db -15..+15, q_x10 3..50 i.e. Q 0.3..5.0) that bumps one frequency and its neighbors,
- * rather than a plain open/closed lowpass */
-void erk_set_body(int level_q15, int attack_ms, int release_ms, int freq_hz, int gain_db, int q_x10);
+ * the pad layer -- the Rhodes engine's body-loop trick (eng_ep.c), reused here: unlike WOOD it tracks the note
+ * and dies with it, so it can't linger as a fixed drone. A full ADSR, not just attack/release: decay_ms is how
+ * long it takes to settle from its attack peak down to sustain_pct (0..100; 0 = dies away to nothing even while
+ * the note's still held, 100 = never decays, holds at full for as long as it's down), then release_ms after
+ * note-off same as before. Its own tone is a peaking/bell EQ (freq_hz 60..6000, gain_db -15..+15, q_x10 3..50
+ * i.e. Q 0.3..5.0) that bumps one frequency and its neighbors, rather than a plain open/closed lowpass */
+void erk_set_body(int level_q15, int attack_ms, int decay_ms, int sustain_pct, int release_ms,
+                  int freq_hz, int gain_db, int q_x10);
 /* the raw sampled voices' own output level (Nord etc.), independent of WOOD and BODY, which are their own
  * separate buses and keep sounding at their own level even if this is turned all the way down */
 void erk_set_sample_level(int level_q15);

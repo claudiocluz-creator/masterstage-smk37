@@ -905,10 +905,19 @@
           <input type="range" id="smpBody" min="0" max="100" step="1" value="70"><span class="val" id="smpBodyV">70</span>
         </div>
         <div class="row" style="margin-top:10px;border-top:1px solid var(--border);padding-top:10px;">
-          <label>BODY — Release (quanto tempo continua soando depois de soltar a tecla; no máximo, praticamente não decai enquanto a nota está segurada)</label>
+          <label>BODY — Attack (tempo até atingir o pico ao tocar a nota)</label>
+          <input type="range" id="smpBodyAtt" min="0" max="100" step="1" value="13"><span class="val" id="smpBodyAttV">13</span>
+        </div>
+        <div class="row"><label>BODY — Decay (tempo até assentar no nível de Sustain, depois do pico)</label>
+          <input type="range" id="smpBodyDec" min="0" max="100" step="1" value="50"><span class="val" id="smpBodyDecV">50</span>
+        </div>
+        <div class="row"><label>BODY — Sustain (nível em que fica enquanto a tecla segue pressionada; 0 = morre sozinho mesmo segurando, 100 = nunca decai)</label>
+          <input type="range" id="smpBodySus" min="0" max="100" step="1" value="20"><span class="val" id="smpBodySusV">20</span>
+        </div>
+        <div class="row"><label>BODY — Release (quanto tempo continua soando depois de soltar a tecla)</label>
           <input type="range" id="smpBodyRel" min="0" max="100" step="1" value="40"><span class="val" id="smpBodyRelV">40</span>
         </div>
-        <div class="row">
+        <div class="row" style="margin-top:10px;border-top:1px solid var(--border);padding-top:10px;">
           <label>BODY — Tone: Frequência (onde o realce do EQ incide)</label>
           <input type="range" id="smpBodyFreq" min="0" max="100" step="1" value="55"><span class="val" id="smpBodyFreqV">55</span>
         </div>
@@ -1175,6 +1184,21 @@ function onMidiMsg(ev) {
         const bQ = d[30];
         $('smpBodyQ').value = bQ; $('smpBodyQV').textContent = bQ;
         l2Log += ` bodyQ=${bQ}`;
+      }
+      if (d.length >= 33) {
+        const bAtt = d[31];
+        $('smpBodyAtt').value = bAtt; $('smpBodyAttV').textContent = bAtt;
+        l2Log += ` bodyAtt=${bAtt}`;
+      }
+      if (d.length >= 34) {
+        const bDec = d[32];
+        $('smpBodyDec').value = bDec; $('smpBodyDecV').textContent = bDec;
+        l2Log += ` bodyDec=${bDec}`;
+      }
+      if (d.length >= 35) {
+        const bSus = d[33];
+        $('smpBodySus').value = bSus; $('smpBodySusV').textContent = bSus;
+        l2Log += ` bodySus=${bSus}`;
       }
       log(`RX Sampler Live: tone=${d[5]} brill=${d[6]} padLv=${d[7]} padBr=${d[8]} curve=${d[9]} cfOn=${d[10]} cfAt=${cfAt} cfTm=${cfTm}${l2Log}`);
     }
@@ -1898,11 +1922,13 @@ function sendSamplerLive() {
   const cAtt = +$('smpCompAtt').value, cRel = +$('smpCompRel').value;
   const bRel = +$('smpBodyRel').value, bFreq = +$('smpBodyFreq').value;
   const bGain = +$('smpBodyGain').value, bQ = +$('smpBodyQ').value;
+  const bAtt = +$('smpBodyAtt').value, bDec = +$('smpBodyDec').value, bSus = +$('smpBodySus').value;
   midiOut.send([0xF0, 0x7D, 0x4D, 0x53, 0x69, tone, brill, padLv, padBr, curve, cfOn,
                 cfAt & 0x7F, (cfAt >> 7) & 0x7F, cfTm & 0x7F, (cfTm >> 7) & 0x7F,
                 l2Cut & 0x7F, l2Rel & 0x7F, (l2Rel >> 7) & 0x7F, wood & 0x7F, body & 0x7F, smpLvl & 0x7F,
                 cThr & 0x7F, cRat & 0x7F, cAtt & 0x7F, (cAtt >> 7) & 0x7F, cRel & 0x7F, (cRel >> 7) & 0x7F,
-                bRel & 0x7F, bFreq & 0x7F, bGain & 0x7F, bQ & 0x7F, 0xF7]);
+                bRel & 0x7F, bFreq & 0x7F, bGain & 0x7F, bQ & 0x7F,
+                bAtt & 0x7F, bDec & 0x7F, bSus & 0x7F, 0xF7]);
 }
 $('smpTone').onchange = sendSamplerLive;
 $('smpCurve').onchange = sendSamplerLive;
@@ -1910,6 +1936,7 @@ $('smpCfOn').onchange = sendSamplerLive;
 [['smpBrill', 'smpBrillV'], ['smpPadLv', 'smpPadLvV'], ['smpPadBr', 'smpPadBrV'],
  ['smpCfAt', 'smpCfAtV'], ['smpCfTm', 'smpCfTmV'],
  ['smpL2Cut', 'smpL2CutV'], ['smpL2Rel', 'smpL2RelV'], ['smpWood', 'smpWoodV'], ['smpBody', 'smpBodyV'],
+ ['smpBodyAtt', 'smpBodyAttV'], ['smpBodyDec', 'smpBodyDecV'], ['smpBodySus', 'smpBodySusV'],
  ['smpBodyRel', 'smpBodyRelV'], ['smpBodyFreq', 'smpBodyFreqV'],
  ['smpBodyGain', 'smpBodyGainV'], ['smpBodyQ', 'smpBodyQV'],
  ['smpLvl', 'smpLvlV'], ['smpCompThr', 'smpCompThrV'], ['smpCompRat', 'smpCompRatV'],

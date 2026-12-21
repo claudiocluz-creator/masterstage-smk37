@@ -455,9 +455,10 @@ static void ms_page_cb(void)
                     cv_text(128, 68, &FONT_T, "TRM", MS_DIM); ms_bar_h(154, 71, 74, 5, ep->p.trem_depth, MS_MINT);
                 }
             } else {
-                static const char *const SMPSUB[6] = {"1/6 MULTI-SMP", "2/6 CUTOFF ENV", "3/6 LAYER 2",
-                                                        "4/6 LEVELS", "5/6 BODY", "6/6 COMPRESSOR"};
-                int sub = (ms_ui.para_sub >= 0 && ms_ui.para_sub < 6) ? ms_ui.para_sub : 0;
+                static const char *const SMPSUB[7] = {"1/7 MULTI-SMP", "2/7 CUTOFF ENV", "3/7 LAYER 2",
+                                                        "4/7 LEVELS", "5/7 BODY ENV", "6/7 BODY TONE",
+                                                        "7/7 COMPRESSOR"};
+                int sub = (ms_ui.para_sub >= 0 && ms_ui.para_sub < 7) ? ms_ui.para_sub : 0;
                 ms_draw_topbar("SAMPLER", MS_MINT, SMPSUB[sub],
                                ms_ui.bpm, ms_ui.beat_pulse, ms_ui.toast0, ms_ui.toast1);
                 cv_rect(6, 31, 112, 56, MS_CARD);
@@ -476,10 +477,14 @@ static void ms_page_cb(void)
                     cv_text(128, 56, &FONT_T, "BODY EACH HAVE", MS_DIM);
                     cv_text(128, 72, &FONT_T, "THEIR OWN LEVEL", MS_DIM);
                 } else if (sub == 4) {
-                    cv_text(128, 40, &FONT_T, "REL: RINGS ON", MS_DIM);
-                    cv_text(128, 56, &FONT_T, "AFTER KEY-UP", MS_DIM);
-                    cv_text(128, 72, &FONT_T, "TONE: PEAK EQ", MS_DIM);
+                    cv_text(128, 40, &FONT_T, "SUS < 100 LETS IT", MS_DIM);
+                    cv_text(128, 56, &FONT_T, "SETTLE DOWN EVEN", MS_DIM);
+                    cv_text(128, 72, &FONT_T, "WHILE KEY IS DOWN", MS_DIM);
                 } else if (sub == 5) {
+                    cv_text(128, 40, &FONT_T, "A BELL/PEAK EQ:", MS_DIM);
+                    cv_text(128, 56, &FONT_T, "FREQ + GAIN", MS_DIM);
+                    cv_text(128, 72, &FONT_T, "+ WIDTH (Q)", MS_DIM);
+                } else if (sub == 6) {
                     cv_text(128, 40, &FONT_T, "LOWER THR = MORE", MS_DIM);
                     cv_text(128, 56, &FONT_T, "AUTO MAKEUP ON", MS_DIM);
                     cv_text(128, 72, &FONT_T, "THE DECAY TAIL", MS_DIM);

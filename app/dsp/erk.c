@@ -1512,22 +1512,33 @@ static bodyv bv[ERK_BODYV];
 static struct {
     volatile int32_t level;     /* Q15: 0 off */
     volatile uint32_t att, rel; /* Q30: the attack's step a block, the release's factor a block */
+    volatile uint32_t dec;      /* Q30: decay's one-pole approach-to-sustain factor a block */
+    volatile int32_t sus;       /* Q30: the sustain target level, 0 (dies away even held) .. 1<<30 (never decays) */
     volatile int32_t b0, b1, b2; /* the bus's peaking EQ, feedforward, Q15 */
     volatile int32_t a1, a2;     /* ... and its feedback, Q28 (erk_set_body) */
-} body2 = {0, 1u << 28, 1040000000u, 32768, 0, 0, 0, 0};
+} body2 = {0, 1u << 28, 1040000000u, 1u << 28, 1 << 28, 32768, 0, 0, 0, 0};
 static int32_t body2_fx1, body2_fx2, body2_fy1, body2_fy2;   /* the EQ's own state (mono: L and R stay identical) */
 
 /* a peaking/bell EQ (RBJ cookbook) standing in for "tone": freq_hz (60..6000, the center it bumps), gain_db
  * (-15..+15, how much; 0 = flat/no-op), q_x10 (Q*10, 3..50 i.e. 0.3..5.0, how wide the bump is) -- "destacar uma
  * frequencia e as proximas dela" rather than a plain open/closed lowpass. sin/cos of w0 come from the same
- * quarter-wave sinq() trick WOOD's modes use (w0 here is always well under pi/2, same as WOOD's tiny thetas). */
-void erk_set_body(int level_q15, int attack_ms, int release_ms, int freq_hz, int gain_db, int q_x10)
+ * quarter-wave sinq() trick WOOD's modes use (w0 here is always well under pi/2, same as WOOD's tiny thetas).
+ *
+ * a full ADSR, not just attack/release: a struck body doesn't ring at one level for as long as the key stays
+ * down, it thumps and settles -- decay_ms is how long that settling takes, sustain_pct is the level it settles
+ * to (0 = dies away to nothing even while the note's still held, 100 = never decays, the old always-on-forever
+ * behaviour). Decay is a one-pole approach toward the sustain target (same shape as release's own one-pole,
+ * just toward sustain instead of toward 0), so it both decays AND holds there with the same bit of math: once
+ * env reaches the target the difference is 0 and nothing more happens, for as long as the key's still down. */
+void erk_set_body(int level_q15, int attack_ms, int decay_ms, int sustain_pct, int release_ms,
+                  int freq_hz, int gain_db, int q_x10)
 {
     /* release goes up to 20s: long enough that, for anything but an unusually long-held note, BODY simply never
      * gets to its release phase at all -- which is what "the knob at max keeps it sounding the whole time the
      * note's held" actually means here, since a held note (state BV_ON/BV_SUST) never decays on its own; only a
      * note-off starts the countdown this release time controls. */
-    float a = (float)clampi(attack_ms, 2, 2000), r = (float)clampi(release_ms, 20, 20000);
+    float a = (float)clampi(attack_ms, 2, 2000), d = (float)clampi(decay_ms, 10, 8000);
+    float r = (float)clampi(release_ms, 20, 20000);
     float fc = (float)clampi(freq_hz, 60, 6000);
     float Q = (float)clampi(q_x10, 3, 50) * 0.1f;
     float gdb = (float)clampi(gain_db, -15, 15);
@@ -1539,6 +1550,8 @@ void erk_set_body(int level_q15, int attack_ms, int release_ms, int freq_hz, int
     float b0 = 1.0f + alpha * A, b1 = -2.0f * cw, b2 = 1.0f - alpha * A;
     float a0 = 1.0f + alpha / A, a1 = -2.0f * cw, a2 = 1.0f - alpha / A;
     body2.att = (uint32_t)(1073741824.0f * (float)ERK_BLOCK * 1000.0f / (a * (float)ERK_FS));
+    body2.dec = (uint32_t)(1073741824.0f * (1.0f - exp2_f(-1.4426950f * (float)ERK_BLOCK * 1000.0f / (d * (float)ERK_FS))));
+    body2.sus = (int32_t)((float)clampi(sustain_pct, 0, 100) * 0.01f * 1073741824.0f);
     body2.rel = (uint32_t)(1073741824.0f * exp2_f(-3.0f * 3.3219281f * (float)ERK_BLOCK * 1000.0f / (r * (float)ERK_FS)));
     body2.b0 = (int32_t)(32768.0f * b0 / a0);
     body2.b1 = (int32_t)(32768.0f * b1 / a0);
@@ -1661,10 +1674,13 @@ static void body2_block(int32_t *L, int32_t *R)
             continue;
         if (p->state == BV_REL)
             p->env = mulq30(p->env, p->fast ? FADE_M : body2.rel);
-        else {
+        else if (p->env < (1u << 30)) {               /* attack: ramping up to the peak */
             p->env += body2.att;
             if (p->env > (1u << 30))
                 p->env = 1u << 30;
+        } else {                                       /* decay, then hold at sustain for as long as it's down */
+            int32_t diff = body2.sus - (int32_t)p->env;
+            p->env = (uint32_t)((int32_t)p->env + muls(diff, (int32_t)body2.dec, 30));
         }
         tg = (int32_t)(((((((p->env >> 15) * (uint32_t)p->amp) >> 15) * (uint32_t)body2.level) >> 15) * 8192u) >> 15);
         if (!any) {
