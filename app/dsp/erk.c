@@ -1410,6 +1410,10 @@ typedef struct {
 static woodmode wud[WOOD_NMODES];
 static int32_t wood_level;        /* Q15: 0 = off, no cost at all (erk_set_wood) */
 static int wood_ready;
+/* the compressor's own makeup gain (Q15, unity when off/at thresh 100%), mirrored here so WOOD/BODY can have the
+ * same *overall* loudness they always did -- a plain static multiply, not its dynamic gain-reduction, which is
+ * exactly what they're meant to stay out of (comp_block runs after them; see erk_set_compressor) */
+static int32_t comp_makeup_q15 = 32767;
 
 static void wood_init_modes(void)
 {
@@ -1483,6 +1487,10 @@ static void wood_block(int32_t *L, int32_t *R)
         y = muls(y, wood_level, 14);          /* wood_level Q15; >>14 (not >>12, MIXSH): a high-Q mode rings up
                                                 * well past its exciting impulse -- calibrated against a bit-exact
                                                 * host simulation so a hard low chord lands under 2^18 a voice */
+        y = muls(y, comp_makeup_q15, 15);     /* the compressor's makeup, mirrored (see body2_mix): WOOD stays as
+                                                * loud overall as it always was, even though it's now out of the
+                                                * compressor's reach -- out24() saturates cleanly if this and a
+                                                * hard low chord ever coincide at their own worst case together */
         L[i] += y;
         R[i] += y;
     }
@@ -1666,8 +1674,12 @@ static __attribute__((noinline)) void body2_mix(const int32_t *pl, int32_t *L, i
         x2 = x1; x1 = x0;
         y2 = y1; y1 = y;
         lpz += muls(y - lpz, 32768 - body2.lp_a, 15);        /* the cutoff: a plain one-pole lowpass, after the EQ */
-        L[i] += lpz;
-        R[i] += lpz;
+        y = muls(lpz, comp_makeup_q15, 15);      /* the compressor's makeup, mirrored (not its gain reduction) --
+                                                    * BODY stays out of its dynamics but not out of its overall
+                                                    * loudness, or turning threshold down would make BODY quieter
+                                                    * by comparison, same as it would've before this bus split */
+        L[i] += y;
+        R[i] += y;
     }
     body2_fx1 = x1; body2_fx2 = x2; body2_fy1 = y1; body2_fy2 = y2; body2_lpz = lpz;
 }
@@ -1746,6 +1758,9 @@ void erk_set_compressor(int thresh_pct, int ratio, int attack_ms, int release_ms
     comp.ratio = clampi(ratio, 1, 20);
     comp.on = comp.ratio > 1;
     comp.makeup = clampi(3276700 / safe_pct, 32767, 98301);         /* 3276700 == 32767 * 100, folded at compile time */
+    comp_makeup_q15 = comp.on ? comp.makeup : 32767;                 /* mirrored for WOOD/BODY, see wood_block;
+                                                                       * unity (not comp.makeup) at ratio 1:1, same
+                                                                       * as the sample itself gets when bypassed */
     comp.att_q15 = (int32_t)(32767.0f * (1.0f - exp2_f(-1.4426950f * (float)ERK_BLOCK / (a * (float)ERK_FS))));
     comp.rel_q15 = (int32_t)(32767.0f * (1.0f - exp2_f(-1.4426950f * (float)ERK_BLOCK / (r * (float)ERK_FS))));
 }
