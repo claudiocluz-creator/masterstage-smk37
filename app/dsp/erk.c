@@ -77,6 +77,9 @@ static const ms_bank *mbk;
 static int32_t smp_att_ms, smp_rel_ms;
 static uint8_t cf_on;
 static int32_t cf_floor_a, cf_top_a;   /* erk_set_cutoff_vel: floor_pct/top_pct converted to the a2 scale once */
+static int32_t cf_body_floor_a, cf_body_top_a;   /* ... and the same two, through BODY's own cutoff curve --
+                                                    * an experiment: the struck note's velocity also drives
+                                                    * BODY's shared bus cutoff while cf_on is set */
 static erk_cfg cfg;
 static voice vc[ERK_NV];
 static int sus, soft, sost;
@@ -971,9 +974,17 @@ void erk_set_sampler_env(int att_ms, int rel_ms)
 
 void erk_set_cutoff_vel(int on, int floor_pct, int top_pct)
 {
+    float fhz, thz;
     cf_on = (uint8_t)(on ? 1 : 0);
     cf_floor_a = (clampi(floor_pct, 0, 100) * 16384) / 100;
     cf_top_a   = (clampi(top_pct, 0, 100) * 16384) / 100;
+    /* the same floor/top, through BODY's own 200..10000 Hz cutoff curve (body_cutoff_hz in app.c) -- an
+     * experiment: while cf_on, the struck note's velocity also sets BODY's shared bus cutoff, same squared
+     * curve as the sampler's (body2_on) */
+    fhz = 200.0f * exp2_f((float)clampi(floor_pct, 0, 100) * 0.01f * 5.643856f);
+    thz = 200.0f * exp2_f((float)clampi(top_pct, 0, 100) * 0.01f * 5.643856f);
+    cf_body_floor_a = (int32_t)(32768.0f * exp2_f(-6.2831853f * fhz * 1.4426950f / (float)ERK_FS));
+    cf_body_top_a   = (int32_t)(32768.0f * exp2_f(-6.2831853f * thz * 1.4426950f / (float)ERK_FS));
 }
 
 void erk_set_layer2(int cutoff_0_100, int release_ms)
@@ -1433,7 +1444,7 @@ static void wood_init_modes(void)
 
 void erk_set_wood(int level_q15)
 {
-    wood_level = clampi(level_q15, 0, 32767);
+    wood_level = (clampi(level_q15, 0, 32767) * 7) / 10;    /* the whole knob 30% quieter, top to bottom */
     if (wood_level && !wood_ready)
         wood_init_modes();
 }
@@ -1537,6 +1548,8 @@ static struct {
 } body2 = {0, 1u << 28, 1040000000u, 1u << 28, 0, 0, 32768, 0, 0, 0, 0, 0};
 static int32_t body2_fx1, body2_fx2, body2_fy1, body2_fy2;   /* the EQ's own state (mono: L and R stay identical) */
 static int32_t body2_lpz;                                    /* the cutoff's own one-pole state */
+static int32_t body2_base_lp_a;   /* the b.cut knob's own setting (erk_set_body); body2.lp_a tracks this except
+                                    * while cf_on's velocity experiment is live, note to note (body2_on) */
 
 /* a peaking/bell EQ (RBJ cookbook) standing in for "tone": freq_hz (60..6000, the center it bumps), gain_db
  * (-15..+15, how much; 0 = flat/no-op), q_x10 (Q*10, 3..50 i.e. 0.3..5.0, how wide the bump is) -- "destacar uma
@@ -1576,7 +1589,8 @@ void erk_set_body(int level_q15, int attack_ms, int decay_ms, int shape_pct, int
     body2.b2 = (int32_t)(32768.0f * b2 / a0);
     body2.a1 = (int32_t)(268435456.0f * a1 / a0);            /* Q28: a1/a2 can near +-2, Q30 would risk overflow */
     body2.a2 = (int32_t)(268435456.0f * a2 / a0);
-    body2.lp_a = (int32_t)(32768.0f * exp2_f(-6.2831853f * co * 1.4426950f / (float)ERK_FS));
+    body2_base_lp_a = (int32_t)(32768.0f * exp2_f(-6.2831853f * co * 1.4426950f / (float)ERK_FS));
+    body2.lp_a = body2_base_lp_a;
     body2.level = clampi(level_q15, 0, 32767);
 }
 
@@ -1593,6 +1607,12 @@ static void body2_on(int key, int vel)
     float f0, reg;
     if (!body2.level)
         return;
+    /* experiment: while cf_on, the struck note's velocity sets the whole BODY bus's cutoff (squared, same as
+     * the sampler's own) -- this is bus-wide, not per-voice, so it also reshapes any note already ringing;
+     * off, it just tracks the b.cut knob (erk_set_body) as always */
+    body2.lp_a = cf_on
+        ? (cf_body_floor_a + (((cf_body_top_a - cf_body_floor_a) * (vel * vel)) / (127 * 127)))
+        : body2_base_lp_a;
     for (i = 0; i < ERK_BODYV && !p; i++)                 /* the same key again: it goes on (no restart) */
         if (bv[i].state != BV_FREE && bv[i].key == key)
             p = &bv[i];
