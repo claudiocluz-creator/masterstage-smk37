@@ -773,13 +773,19 @@ static const erk_cfg ENGINE;
 int app_sysex(const uint8_t *p, uint32_t n)
 {
     uint8_t prev_eng = (uint8_t)stage_mix.slot[0].eng;
-    /* Master Stage Multi-Zone Sampler (MSB1) live USB-MIDI RAM Upload: F0 7D 4D 53 <cmd> ... F7 */
-    if (n >= 6u && p[0] == 0xF0u && p[1] == 0x7Du && p[2] == 0x4Du && p[3] == 0x53u) {
-        uint8_t cmd = p[4];
-        if (cmd == 0x60u && n >= 10u) {
+    /* Master Stage Multi-Zone Sampler (MSB1) live USB-MIDI RAM Upload: 7D 4D 53 <cmd> ...
+     * p/n are already stripped of the SysEx F0/F7 wrapper (plat.h's app_sysex doc comment;
+     * base/bsp/chip/usb.c's sysex_byte never stores either into the frame it hands up) --
+     * this used to check for a phantom leading 0xF0 that can never be there, so this whole
+     * 0x60..0x6B block (the Multi-Sampler upload, and the "Edicao ao Vivo" remote GET/SET)
+     * never actually matched a single real USB-MIDI frame; every index below is shifted by
+     * -1 and every length check by -2 from what it was, to match the real, stripped p/n. */
+    if (n >= 4u && p[0] == 0x7Du && p[1] == 0x4Du && p[2] == 0x53u) {
+        uint8_t cmd = p[3];
+        if (cmd == 0x60u && n >= 8u) {
             /* Start MSB1 upload: 4 x 7-bit size bytes */
-            uint32_t sz = (uint32_t)(p[5] & 0x7Fu) | ((uint32_t)(p[6] & 0x7Fu) << 7) |
-                          ((uint32_t)(p[7] & 0x7Fu) << 14) | ((uint32_t)(p[8] & 0x7Fu) << 21);
+            uint32_t sz = (uint32_t)(p[4] & 0x7Fu) | ((uint32_t)(p[5] & 0x7Fu) << 7) |
+                          ((uint32_t)(p[6] & 0x7Fu) << 14) | ((uint32_t)(p[7] & 0x7Fu) << 21);
             uint8_t ack[7] = {0xF0u, 0x7Du, 0x4Du, 0x53u, 0x63u, 0u, 0xF7u};
             if (sz > 16u && sz <= SD_ARENA_BYTES) {
                 erk_panic();
@@ -789,7 +795,7 @@ int app_sysex(const uint8_t *p, uint32_t n)
             }
             plat_sysex_send(ack, 7u);
             return 1;
-        } else if (cmd == 0x61u && n >= 8u) {
+        } else if (cmd == 0x61u && n >= 6u) {
             /* Data chunk: pairs of nibbles (hi, lo) -> raw bytes into sd_sample_arena.
              * Acked (0x6C) so the sender waits for each chunk to drain: the USB-MIDI SysEx
              * mailbox (base/bsp/chip/usb.c sx_collect/sx_ready) holds only one frame at a
@@ -800,7 +806,7 @@ int app_sysex(const uint8_t *p, uint32_t n)
             uint8_t *dst = sd_loader_arena_ptr();
             uint8_t ack[9] = {0xF0u, 0x7Du, 0x4Du, 0x53u, 0x6Cu, 0u, 0u, 0u, 0xF7u};
             uint32_t i;
-            for (i = 5u; i + 1u < n - 1u && usb_msb_pos < SD_ARENA_BYTES; i += 2u) {
+            for (i = 4u; i + 1u < n && usb_msb_pos < SD_ARENA_BYTES; i += 2u) {
                 dst[usb_msb_pos++] = (uint8_t)(((p[i] & 0x0Fu) << 4) | (p[i + 1u] & 0x0Fu));
             }
             ack[5] = (uint8_t)(usb_msb_pos & 0x7Fu);
@@ -808,10 +814,10 @@ int app_sysex(const uint8_t *p, uint32_t n)
             ack[7] = (uint8_t)((usb_msb_pos >> 14) & 0x7Fu);
             plat_sysex_send(ack, 9u);
             return 1;
-        } else if (cmd == 0x62u && n >= 10u) {
+        } else if (cmd == 0x62u && n >= 8u) {
             /* Commit & activate live MSB1 bank from RAM arena */
-            int att_ms = (int)(p[5] & 0x7Fu) | ((int)(p[6] & 0x7Fu) << 7);
-            int rel_ms = (int)(p[7] & 0x7Fu) | ((int)(p[8] & 0x7Fu) << 7);
+            int att_ms = (int)(p[4] & 0x7Fu) | ((int)(p[5] & 0x7Fu) << 7);
+            int rel_ms = (int)(p[6] & 0x7Fu) | ((int)(p[7] & 0x7Fu) << 7);
             uint8_t ack[7] = {0xF0u, 0x7Du, 0x4Du, 0x53u, 0x63u, 0u, 0xF7u};
             if (usb_msb_pos >= 16u && ms_bank_open(&usb_ms_bank, sd_loader_arena_ptr(), usb_msb_pos) == 0) {
                 erk_init_ms(&usb_ms_bank, &ENGINE);
@@ -835,16 +841,16 @@ int app_sysex(const uint8_t *p, uint32_t n)
             }
             plat_sysex_send(ack, 7u);
             return 1;
-        } else if (cmd == 0x64u && n >= 10u) {
+        } else if (cmd == 0x64u && n >= 8u) {
             /* Live Sampler Attack/Release envelope update (ms) */
-            int att_ms = (int)(p[5] & 0x7Fu) | ((int)(p[6] & 0x7Fu) << 7);
-            int rel_ms = (int)(p[7] & 0x7Fu) | ((int)(p[8] & 0x7Fu) << 7);
+            int att_ms = (int)(p[4] & 0x7Fu) | ((int)(p[5] & 0x7Fu) << 7);
+            int rel_ms = (int)(p[6] & 0x7Fu) | ((int)(p[7] & 0x7Fu) << 7);
             erk_set_sampler_env(att_ms, rel_ms);
             return 1;
-        } else if (cmd == 0x65u && n >= 10u) {
+        } else if (cmd == 0x65u && n >= 8u) {
             /* Start EP Hybrid (EPH1) 16 KiB RAM upload */
-            uint32_t sz = (uint32_t)(p[5] & 0x7Fu) | ((uint32_t)(p[6] & 0x7Fu) << 7) |
-                          ((uint32_t)(p[7] & 0x7Fu) << 14) | ((uint32_t)(p[8] & 0x7Fu) << 21);
+            uint32_t sz = (uint32_t)(p[4] & 0x7Fu) | ((uint32_t)(p[5] & 0x7Fu) << 7) |
+                          ((uint32_t)(p[6] & 0x7Fu) << 14) | ((uint32_t)(p[7] & 0x7Fu) << 21);
             uint8_t ack[7] = {0xF0u, 0x7Du, 0x4Du, 0x53u, 0x68u, 0u, 0xF7u};
             if (sz >= EP_HYB_HDR_BYTES && sz <= EP_HYB_RAM_BYTES) {
                 usb_eph_pos = 0u;
@@ -853,15 +859,15 @@ int app_sysex(const uint8_t *p, uint32_t n)
             }
             plat_sysex_send(ack, 7u);
             return 1;
-        } else if (cmd == 0x66u && n >= 8u) {
+        } else if (cmd == 0x66u && n >= 6u) {
             /* EP Hybrid data chunk: pairs of nibbles (hi, lo) -> ep_hyb_ram */
             uint8_t *dst = ep_hybrid_ram_ptr();
             uint32_t i;
-            for (i = 5u; i + 1u < n - 1u && usb_eph_pos < EP_HYB_RAM_BYTES; i += 2u) {
+            for (i = 4u; i + 1u < n && usb_eph_pos < EP_HYB_RAM_BYTES; i += 2u) {
                 dst[usb_eph_pos++] = (uint8_t)(((p[i] & 0x0Fu) << 4) | (p[i + 1u] & 0x0Fu));
             }
             return 1;
-        } else if (cmd == 0x67u && n >= 6u) {
+        } else if (cmd == 0x67u && n >= 4u) {
             /* Commit & activate EP Hybrid EPH1 sample in 16 KiB RAM slot */
             uint8_t ack[7] = {0xF0u, 0x7Du, 0x4Du, 0x53u, 0x68u, 0u, 0xF7u};
             if (usb_eph_pos >= EP_HYB_HDR_BYTES && ep_hybrid_validate()) {
@@ -873,69 +879,69 @@ int app_sysex(const uint8_t *p, uint32_t n)
             }
             plat_sysex_send(ack, 7u);
             return 1;
-        } else if (cmd == 0x69u && n >= 16u) {
-            /* Live Sampler Tone/Brill/Pad/Curve/Cutoff-Env(+Layer2+Wood+Body) update: p[5..14] =
+        } else if (cmd == 0x69u && n >= 14u) {
+            /* Live Sampler Tone/Brill/Pad/Curve/Cutoff-Env(+Layer2+Wood+Body) update: p[4..13] =
              * tone, brill, pad_lv, pad_br, curve, cf_on, cf_start_lo, cf_start_hi, cf_time_lo, cf_time_hi;
-             * p[15..17] (optional, n>=19) = l2_cut, l2_rel_lo, l2_rel_hi; p[18] (optional, n>=20) = wood_lvl;
-             * p[19] (optional, n>=21) = body_lvl; p[20] (optional, n>=22) = smp_lvl; p[21] (optional, n>=23) =
-             * comp_thresh; p[22] (optional, n>=24) = comp_ratio; p[23..24] (optional, n>=26) = comp_att_lo/hi;
-             * p[25..26] (optional, n>=28) = comp_rel_lo/hi; p[27] (optional, n>=29) = body_rel; p[28]
-             * (optional, n>=30) = body_freq; p[29] (optional, n>=31) = body_gain; p[30] (optional, n>=32) =
-             * body_q; p[31] (optional, n>=33) = body_att; p[32] (optional, n>=34) = body_dec; p[33]
-             * (optional, n>=35) = body_shape */
-            set.tone     = (uint8_t)clamp((int)(p[5] & 0x7Fu), 0, 3);
-            set.brill    = (uint8_t)clamp((int)(p[6] & 0x7Fu), 0, 100);
-            set.layer    = (uint8_t)clamp((int)(p[7] & 0x7Fu), 0, 100);
-            set.lay_tone = (uint8_t)clamp((int)(p[8] & 0x7Fu), 0, 100);
-            set.curve    = (uint8_t)clamp((int)(p[9] & 0x7Fu), 0, 3);
+             * p[14..16] (optional, n>=17) = l2_cut, l2_rel_lo, l2_rel_hi; p[17] (optional, n>=18) = wood_lvl;
+             * p[18] (optional, n>=19) = body_lvl; p[19] (optional, n>=20) = smp_lvl; p[20] (optional, n>=21) =
+             * comp_thresh; p[21] (optional, n>=22) = comp_ratio; p[22..23] (optional, n>=24) = comp_att_lo/hi;
+             * p[24..25] (optional, n>=26) = comp_rel_lo/hi; p[26] (optional, n>=27) = body_rel; p[27]
+             * (optional, n>=28) = body_freq; p[28] (optional, n>=29) = body_gain; p[29] (optional, n>=30) =
+             * body_q; p[30] (optional, n>=31) = body_att; p[31] (optional, n>=32) = body_dec; p[32]
+             * (optional, n>=33) = body_shape; p[33] (optional, n>=34) = body_cut */
+            set.tone     = (uint8_t)clamp((int)(p[4] & 0x7Fu), 0, 3);
+            set.brill    = (uint8_t)clamp((int)(p[5] & 0x7Fu), 0, 100);
+            set.layer    = (uint8_t)clamp((int)(p[6] & 0x7Fu), 0, 100);
+            set.lay_tone = (uint8_t)clamp((int)(p[7] & 0x7Fu), 0, 100);
+            set.curve    = (uint8_t)clamp((int)(p[8] & 0x7Fu), 0, 3);
             changed();
-            stage_cf_on = (uint8_t)(p[10] ? 1u : 0u);
-            stage_cf_floor_pct = (uint8_t)clamp((int)(p[11] & 0x7Fu) | ((int)(p[12] & 0x7Fu) << 7), 0, 100);
-            stage_cf_top_pct   = (uint8_t)clamp((int)(p[13] & 0x7Fu) | ((int)(p[14] & 0x7Fu) << 7), 0, 100);
+            stage_cf_on = (uint8_t)(p[9] ? 1u : 0u);
+            stage_cf_floor_pct = (uint8_t)clamp((int)(p[10] & 0x7Fu) | ((int)(p[11] & 0x7Fu) << 7), 0, 100);
+            stage_cf_top_pct   = (uint8_t)clamp((int)(p[12] & 0x7Fu) | ((int)(p[13] & 0x7Fu) << 7), 0, 100);
             erk_set_cutoff_vel(stage_cf_on, (int)stage_cf_floor_pct, (int)stage_cf_top_pct);
-            if (n >= 19u) {
-                stage_l2_cut    = (uint8_t)clamp((int)(p[15] & 0x7Fu), 0, 100);
-                stage_l2_rel_ms = (uint16_t)clamp((int)(p[16] & 0x7Fu) | ((int)(p[17] & 0x7Fu) << 7), 0, 4000);
+            if (n >= 17u) {
+                stage_l2_cut    = (uint8_t)clamp((int)(p[14] & 0x7Fu), 0, 100);
+                stage_l2_rel_ms = (uint16_t)clamp((int)(p[15] & 0x7Fu) | ((int)(p[16] & 0x7Fu) << 7), 0, 4000);
                 erk_set_layer2((int)stage_l2_cut, (int)stage_l2_rel_ms);
             }
-            if (n >= 20u) {
-                stage_wood_lvl = (uint8_t)clamp((int)(p[18] & 0x7Fu), 0, 100);
+            if (n >= 18u) {
+                stage_wood_lvl = (uint8_t)clamp((int)(p[17] & 0x7Fu), 0, 100);
                 erk_set_wood(q15_of((int)stage_wood_lvl));
             }
-            if (n >= 21u)
-                stage_body_lvl = (uint8_t)clamp((int)(p[19] & 0x7Fu), 0, 100);
-            if (n >= 22u) {
-                stage_smp_lvl = (uint8_t)clamp((int)(p[20] & 0x7Fu), 0, 100);
+            if (n >= 19u)
+                stage_body_lvl = (uint8_t)clamp((int)(p[18] & 0x7Fu), 0, 100);
+            if (n >= 20u) {
+                stage_smp_lvl = (uint8_t)clamp((int)(p[19] & 0x7Fu), 0, 100);
                 erk_set_sample_level(q15_of((int)stage_smp_lvl));
             }
-            if (n >= 23u)
-                stage_comp_thresh = (uint8_t)clamp((int)(p[21] & 0x7Fu), 0, 100);
+            if (n >= 21u)
+                stage_comp_thresh = (uint8_t)clamp((int)(p[20] & 0x7Fu), 0, 100);
+            if (n >= 22u)
+                stage_comp_ratio = (uint8_t)clamp((int)(p[21] & 0x7Fu), 1, 20);
             if (n >= 24u)
-                stage_comp_ratio = (uint8_t)clamp((int)(p[22] & 0x7Fu), 1, 20);
+                stage_comp_att_ms = (uint16_t)clamp((int)(p[22] & 0x7Fu) | ((int)(p[23] & 0x7Fu) << 7), 1, 500);
             if (n >= 26u)
-                stage_comp_att_ms = (uint16_t)clamp((int)(p[23] & 0x7Fu) | ((int)(p[24] & 0x7Fu) << 7), 1, 500);
-            if (n >= 28u)
-                stage_comp_rel_ms = (uint16_t)clamp((int)(p[25] & 0x7Fu) | ((int)(p[26] & 0x7Fu) << 7), 10, 4000);
-            if (n >= 23u)
+                stage_comp_rel_ms = (uint16_t)clamp((int)(p[24] & 0x7Fu) | ((int)(p[25] & 0x7Fu) << 7), 10, 4000);
+            if (n >= 21u)
                 erk_set_compressor((int)stage_comp_thresh, (int)stage_comp_ratio,
                                     (int)stage_comp_att_ms, (int)stage_comp_rel_ms);
+            if (n >= 27u)
+                stage_body_rel = (uint8_t)clamp((int)(p[26] & 0x7Fu), 0, 100);
+            if (n >= 28u)
+                stage_body_freq = (uint8_t)clamp((int)(p[27] & 0x7Fu), 0, 100);
             if (n >= 29u)
-                stage_body_rel = (uint8_t)clamp((int)(p[27] & 0x7Fu), 0, 100);
+                stage_body_gain = (uint8_t)clamp((int)(p[28] & 0x7Fu), 0, 100);
             if (n >= 30u)
-                stage_body_freq = (uint8_t)clamp((int)(p[28] & 0x7Fu), 0, 100);
+                stage_body_q = (uint8_t)clamp((int)(p[29] & 0x7Fu), 0, 100);
             if (n >= 31u)
-                stage_body_gain = (uint8_t)clamp((int)(p[29] & 0x7Fu), 0, 100);
+                stage_body_att = (uint8_t)clamp((int)(p[30] & 0x7Fu), 0, 100);
             if (n >= 32u)
-                stage_body_q = (uint8_t)clamp((int)(p[30] & 0x7Fu), 0, 100);
+                stage_body_dec = (uint8_t)clamp((int)(p[31] & 0x7Fu), 0, 100);
             if (n >= 33u)
-                stage_body_att = (uint8_t)clamp((int)(p[31] & 0x7Fu), 0, 100);
+                stage_body_shape = (uint8_t)clamp((int)(p[32] & 0x7Fu), 0, 100);
             if (n >= 34u)
-                stage_body_dec = (uint8_t)clamp((int)(p[32] & 0x7Fu), 0, 100);
-            if (n >= 35u)
-                stage_body_shape = (uint8_t)clamp((int)(p[33] & 0x7Fu), 0, 100);
-            if (n >= 36u)
-                stage_body_cut = (uint8_t)clamp((int)(p[34] & 0x7Fu), 0, 100);
-            if (n >= 21u)
+                stage_body_cut = (uint8_t)clamp((int)(p[33] & 0x7Fu), 0, 100);
+            if (n >= 19u)
                 erk_set_body(q15_of((int)stage_body_lvl), body_att_ms((int)stage_body_att),
                              body_dec_ms((int)stage_body_dec), (int)stage_body_shape,
                              body_rel_ms((int)stage_body_rel), body_freq_hz((int)stage_body_freq),
@@ -943,7 +949,7 @@ int app_sysex(const uint8_t *p, uint32_t n)
                              body_cutoff_hz((int)stage_body_cut));
             syx_ui_dirty = 1u;
             return 1;
-        } else if (cmd == 0x6Au && n >= 6u) {
+        } else if (cmd == 0x6Au && n >= 4u) {
             /* Live Sampler params GET -> reply 0x6B with the same payload as 0x69 (now 30 bytes) */
             uint8_t ack[36] = {0xF0u, 0x7Du, 0x4Du, 0x53u, 0x6Bu,
                                 set.tone, set.brill, set.layer, set.lay_tone, set.curve, stage_cf_on,
