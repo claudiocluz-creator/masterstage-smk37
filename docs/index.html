@@ -977,7 +977,7 @@ const FACTORY_DRUMS = [
 ];
 
 let midiAccess = null, midiOut = null, midiIn = null;
-let pendingMsbAck = null, pendingChunkAck = null;
+let pendingMsbAck = null, pendingChunkAck = null, pendingPingAck = null;
 let selectedUser = 0, selectedSetlist = 0, selectedDrum = 0;
 let drumKit = FACTORY_DRUMS.map(d => ({ ...d }));
 let userCache = Array.from({length: 16}, (_, i) => ({ name: `USER ${i+1}`, bytes: null }));
@@ -1230,6 +1230,7 @@ function onMidiMsg(ev) {
     $('stSD').textContent = d[6] ? 'SD: FAT32 OK' : 'SD: OFF (Flash)'; $('stSD').className = d[6] ? 'pill ok' : 'pill warn';
     $('stBLE').textContent = d[7] ? 'BLE: ON' : 'BLE: OFF'; $('stBLE').className = d[7] ? 'pill ok' : 'pill';
     log(`PING OK: ${fwName} v${d[4]}.${d[5]} | SD=${d[6] ? 'ON' : 'OFF'} | BLE=${d[7]} | Eng=${d[8]}`);
+    if (pendingPingAck) { const resolve = pendingPingAck; pendingPingAck = null; resolve(true); }
   } else if (cmd === 0x90) {
     const engNames = ['---','PCM Piano','Órgão Tonewheel','FM 6-Op','VA / Supersaw'];
     log(`RX ACK: Slot ${d[4]+1} alterado ao vivo -> ${engNames[d[5]] || d[5]}`);
@@ -1297,7 +1298,24 @@ async function connectMIDI() {
     refreshPorts();
     await bindPorts();
     if (midiOut) {
-      setTimeout(() => sendSysEx(CMD.PING, null), 120);
+      await new Promise(r => setTimeout(r, 120));
+      // Don't just declare victory because the OUTPUT port opened: that only proves we can
+      // TALK to something, not that it's the SMK-37 and that it can talk back. Wait for the
+      // real PING reply (0x81) before showing "Conectado", so a wrong/dead Entrada (IN) port
+      // -- e.g. an audio interface's MIDI-IN auto-matched instead of the SMK-37's -- shows up
+      // as a clear warning instead of a green badge that silently never gets anything back.
+      const pingOK = await new Promise((resolve) => {
+        pendingPingAck = resolve;
+        setTimeout(() => { if (pendingPingAck) { pendingPingAck = null; resolve(false); } }, 1500);
+        sendSysEx(CMD.PING, null);
+      });
+      if (!pingOK) {
+        $('stConn').textContent = 'Sem resposta (confira a Entrada MIDI)';
+        $('stConn').className = 'pill warn';
+        log('Saida USB-MIDI conectada, mas o SMK-37 nao respondeu ao Ping -- confira se o dropdown ' +
+            '"Entrada" (MIDI IN) esta mesmo apontando pro SMK-37 (e nao pra outro aparelho, tipo uma ' +
+            'interface de audio) e se o cabo USB-MIDI esta bem conectado.');
+      }
     } else {
       log('Nenhuma porta MIDI encontrada. Verifique o cabo USB ou feche o M-Flasher/DAW.');
     }
@@ -1322,8 +1340,10 @@ async function bindPorts() {
   } catch (err) {
     log(`Falha ao abrir porta MIDI (feche o M-Flasher/DAW que esteja usando a porta): ${err.message}`);
   }
-  $('stConn').textContent = midiOut ? 'Conectado' : 'Desconectado';
-  $('stConn').className = midiOut ? 'pill ok' : 'pill';
+  // Just a provisional label: connectMIDI() overwrites this with the real state once the
+  // Ping round-trip (or its timeout) settles, so this never has the final word on its own.
+  $('stConn').textContent = midiOut ? 'Conectando...' : 'Desconectado';
+  $('stConn').className = midiOut ? 'pill' : 'pill';
 }
 
 const fmOpsState = Array.from({length: 6}, (_, i) => ({
@@ -2085,7 +2105,11 @@ $('btnSmpSendUSB').onclick = async () => {
     const sz = msb.length;
     midiOut.send([0xF0, 0x7D, 0x4D, 0x53, 0x60, sz & 0x7F, (sz >> 7) & 0x7F, (sz >> 14) & 0x7F, (sz >> 21) & 0x7F, 0xF7]);
     await new Promise(r => setTimeout(r, 30));
-    const CHUNK = 96; // 96 raw bytes -> 192 nibbles per SysEx packet
+    // 256 raw bytes -> 512 nibbles + 4-byte prefix = 516 B per frame, comfortably under the
+    // firmware's 640 B sx_frame buffer (base/bsp/chip/usb.c). Bigger chunks than the old 96 B
+    // mean ~2.7x fewer acked round-trips for the same bank, since each round-trip's fixed
+    // overhead (not the raw byte count) is what actually dominates the total upload time.
+    const CHUNK = 256;
     for (let off = 0; off < sz; off += CHUNK) {
       const end = Math.min(sz, off + CHUNK);
       const msg = [0xF0, 0x7D, 0x4D, 0x53, 0x61];
@@ -2101,9 +2125,11 @@ $('btnSmpSendUSB').onclick = async () => {
         midiOut.send(msg);
       });
       if (confirmedPos !== end) {
-        throw new Error(confirmedPos === -1
-          ? `Sem confirmação do SMK-37 no pedaço em ${off} B (atualize o firmware para a build com ack por pedaço).`
-          : `Posição divergente após o pedaço em ${off} B (device=${confirmedPos}, esperado=${end}).`);
+        const msg2 = confirmedPos === -1
+          ? `Sem confirmação do SMK-37 no pedaço em ${off} B (confira a Entrada MIDI -- veja o aviso de conexão -- ou atualize o firmware).`
+          : `Posição divergente após o pedaço em ${off} B (device=${confirmedPos}, esperado=${end}).`;
+        log(`Erro no envio do MSB1: ${msg2}`);
+        throw new Error(msg2);
       }
       $('smpProgBar').style.width = Math.round((end / sz) * 100) + '%';
     }
