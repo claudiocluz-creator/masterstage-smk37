@@ -1862,17 +1862,118 @@ function buildMSB1Binary() {
   return out;
 }
 
+let smpLoopEditIndex = -1;
+
+function toggleLoopEditor(i) {
+  smpLoopEditIndex = (smpLoopEditIndex === i) ? -1 : i;
+  if (smpLoopEditIndex >= 0 && !smpLoadedZones[i].loopEnd) smpLoadedZones[i].loopEnd = smpLoadedZones[i].pcm.length;
+  renderSmpZoneList();
+}
+
 function renderSmpZoneList() {
   const N = ['C','C#','D','Eb','E','F','F#','G','Ab','A','Bb','B'];
   $('smpZoneInfo').textContent = `${smpLoadedZones.length} zona(s) carregada(s) pronta(s) para conversão MSB1.`;
   $('smpZoneList').innerHTML = smpLoadedZones.map((z, i) => {
     const nm = N[z.rootMidi % 12] + (Math.floor(z.rootMidi / 12) - 1);
     const dur = (z.pcm.length / z.rate).toFixed(2);
-    return `<div style="display:flex;justify-content:space-between;padding:3px 4px;border-bottom:1px solid #1a2438;">
-      <span><b>${z.name}</b> (${dur}s @ ${z.rate}Hz${z.useLoop?' · LOOP':''})</span>
-      <span>Nota: <input type="number" min="21" max="108" value="${z.rootMidi}" style="width:52px;padding:2px;" onchange="smpLoadedZones[${i}].rootMidi=+this.value;renderSmpZoneList();"> (${nm})</span>
+    const open = i === smpLoopEditIndex;
+    return `<div style="padding:3px 4px;border-bottom:1px solid #1a2438;">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <span><b>${z.name}</b> (${dur}s @ ${z.rate}Hz${z.useLoop?' · LOOP':''})</span>
+        <span style="display:flex;gap:6px;align-items:center;">
+          Nota: <input type="number" min="21" max="108" value="${z.rootMidi}" style="width:52px;padding:2px;" onchange="smpLoadedZones[${i}].rootMidi=+this.value;renderSmpZoneList();"> (${nm})
+          <button onclick="toggleLoopEditor(${i})" style="padding:2px 8px;font-size:11px;${open?'border-color:var(--mint);color:var(--mint);':''}">${open?'Fechar':'🔁 Loop'}</button>
+        </span>
+      </div>
+      ${open ? `<div style="margin-top:6px;padding:8px;background:var(--bg);border:1px solid var(--border);border-radius:6px;">
+        <canvas id="smpLoopCanvas" width="640" height="110" style="width:100%;height:110px;cursor:ew-resize;display:block;touch-action:none;"></canvas>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:6px;font-size:11px;">
+          <label style="display:flex;align-items:center;gap:4px;"><input type="checkbox" id="smpLoopOn" ${z.useLoop?'checked':''}> Usar loop</label>
+          <label>Início: <input type="number" id="smpLoopStartN" min="0" max="${z.pcm.length}" value="${z.loopStart}" style="width:84px;padding:2px;"></label>
+          <label>Fim: <input type="number" id="smpLoopEndN" min="0" max="${z.pcm.length}" value="${z.loopEnd || z.pcm.length}" style="width:84px;padding:2px;"></label>
+          <button id="smpLoopPreview" style="padding:2px 8px;">▶ Pré-ouvir loop</button>
+          <small style="color:var(--dim)">Arraste as linhas verdes no desenho, ou use os campos.</small>
+        </div>
+      </div>` : ''}
     </div>`;
   }).join('');
+  if (smpLoopEditIndex >= 0) setupLoopEditor(smpLoopEditIndex);
+}
+
+function setupLoopEditor(i) {
+  const z = smpLoadedZones[i];
+  const cv = $('smpLoopCanvas');
+  if (!cv) return;
+  const ctx = cv.getContext('2d');
+  let dragging = null;
+
+  function draw() {
+    const W = cv.width, H = cv.height, n = z.pcm.length;
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = '#0d1420'; ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = '#38bdf8'; ctx.beginPath();
+    for (let x = 0; x < W; x++) {
+      const i0 = Math.floor(x / W * n), i1 = Math.max(i0 + 1, Math.floor((x + 1) / W * n));
+      let mn = 1, mx = -1;
+      for (let k = i0; k < i1 && k < n; k++) { const v = z.pcm[k]; if (v < mn) mn = v; if (v > mx) mx = v; }
+      if (mn > mx) { mn = 0; mx = 0; }
+      ctx.moveTo(x, H / 2 - mx * H / 2 * 0.9);
+      ctx.lineTo(x, H / 2 - mn * H / 2 * 0.9);
+    }
+    ctx.stroke();
+    const xS = z.loopStart / n * W, xE = z.loopEnd / n * W;
+    ctx.fillStyle = 'rgba(45,212,191,0.15)';
+    ctx.fillRect(xS, 0, xE - xS, H);
+    ctx.fillStyle = '#2dd4bf';
+    ctx.fillRect(xS - 1.5, 0, 3, H);
+    ctx.fillRect(xE - 1.5, 0, 3, H);
+  }
+  draw();
+
+  cv.onpointerdown = (e) => {
+    const r = cv.getBoundingClientRect();
+    const x = e.clientX - r.left;
+    const xS = z.loopStart / z.pcm.length * r.width, xE = z.loopEnd / z.pcm.length * r.width;
+    dragging = Math.abs(x - xS) <= Math.abs(x - xE) ? 'start' : 'end';
+    cv.setPointerCapture(e.pointerId);
+  };
+  cv.onpointermove = (e) => {
+    if (!dragging) return;
+    const r = cv.getBoundingClientRect();
+    const x = Math.max(0, Math.min(r.width, e.clientX - r.left));
+    const s = Math.max(0, Math.min(z.pcm.length, Math.round(x / r.width * z.pcm.length)));
+    if (dragging === 'start') z.loopStart = Math.min(s, z.loopEnd - 64);
+    else z.loopEnd = Math.max(s, z.loopStart + 64);
+    z.useLoop = true;
+    $('smpLoopOn').checked = true;
+    $('smpLoopStartN').value = z.loopStart;
+    $('smpLoopEndN').value = z.loopEnd;
+    draw();
+  };
+  cv.onpointerup = () => { dragging = null; };
+
+  $('smpLoopOn').onchange = (e) => { z.useLoop = e.target.checked; };
+  $('smpLoopStartN').onchange = (e) => { z.loopStart = Math.max(0, Math.min(+e.target.value, z.loopEnd - 64)); e.target.value = z.loopStart; draw(); };
+  $('smpLoopEndN').onchange = (e) => { z.loopEnd = Math.min(z.pcm.length, Math.max(+e.target.value, z.loopStart + 64)); e.target.value = z.loopEnd; draw(); };
+  $('smpLoopPreview').onclick = () => previewLoopZone(i);
+}
+
+function previewLoopZone(i) {
+  const z = smpLoadedZones[i];
+  const ac = new (window.AudioContext || window.webkitAudioContext)();
+  const buf = ac.createBuffer(1, z.pcm.length, z.rate);
+  buf.getChannelData(0).set(z.pcm);
+  const src = ac.createBufferSource();
+  src.buffer = buf;
+  if (z.useLoop && z.loopEnd > z.loopStart + 64) {
+    src.loop = true;
+    src.loopStart = z.loopStart / z.rate;
+    src.loopEnd = z.loopEnd / z.rate;
+  }
+  src.connect(ac.destination);
+  const startAt = z.useLoop ? Math.max(0, z.loopStart / z.rate - 0.4) : 0;
+  src.start(0, startAt);
+  setTimeout(() => { try { src.stop(); } catch (e) {} ac.close(); }, 3000);
 }
 
 async function handleSamplerFiles(files) {
